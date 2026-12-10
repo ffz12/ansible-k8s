@@ -104,6 +104,25 @@
         msg: "错误：未检测到,请先确保基础环境装好了 ascend-docker-runtime 包"
       when: not ascend_json_status.stat.exists
 
+# 二进制缺失时 orion 作默认运行时会导致本机所有 Pod 起不来, 渲染前先拦
+- name: orion 运行时检查
+  when: containerd_orion_enabled | default(false) | bool
+  block:
+    - name: 校验阻断(orion 仅支持 containerd 1.x)
+      fail:
+        msg: "orion 只适配了 containerd 1.x, 当前 containerd_version={{ containerd_version }}"
+      when: containerd_config_version | int == 3
+
+    - name: 确认 orion-container-runtime 存在且可执行
+      stat:
+        path: "{{ containerd_orion_binary }}"
+      register: _orion_bin
+
+    - name: 校验阻断(orion 二进制缺失则不改 containerd 配置)
+      fail:
+        msg: "{{ inventory_hostname }} 上没有可执行的 {{ containerd_orion_binary }}, 先装 orion 或改 containerd_orion_binary"
+      when: not (_orion_bin.stat.exists and _orion_bin.stat.executable)
+
 - name: Generate Containerd Config from Universal Template
   template:
     # 按 containerd 主版本选模板: 2.x(version=3) 用 config.toml.j2, 1.x(version=2) 用 config-v2.toml.j2

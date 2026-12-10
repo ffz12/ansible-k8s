@@ -24,8 +24,8 @@ imports = ["/etc/containerd/conf.d/*.toml"]
 
     [plugins."io.containerd.grpc.v1.cri".containerd]
       snapshotter = "overlayfs"
-      # 动态默认运行时(与 v3 模板逻辑一致)
-      default_runtime_name = "{% if accelerator_type | default('none') == 'nvidia' %}nvidia{% elif accelerator_type | default('none') == 'dcu' %}dcu{% elif accelerator_type | default('none') == 'npu' %}ascend{% else %}runc{% endif %}"
+      # 动态默认运行时(与 v3 模板逻辑一致; 开 orion 时优先 orion)
+      default_runtime_name = "{% if (containerd_orion_enabled | default(false) | bool) and (containerd_orion_default | default(true) | bool) %}orion{% elif accelerator_type | default('none') == 'nvidia' %}nvidia{% elif accelerator_type | default('none') == 'dcu' %}dcu{% elif accelerator_type | default('none') == 'npu' %}ascend{% else %}runc{% endif %}"
 
       [plugins."io.containerd.grpc.v1.cri".containerd.runtimes]
         # 标准 runc(所有节点必备)
@@ -55,8 +55,30 @@ imports = ["/etc/containerd/conf.d/*.toml"]
             BinaryName = "/usr/local/Ascend/Ascend-Docker-Runtime/ascend-docker-runtime"
             SystemdCgroup = true
 {% endif %}
+{% if containerd_orion_enabled | default(false) | bool %}
+        # orion 池化运行时(按厂商文档)
+        [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.orion]
+          runtime_type = "io.containerd.runc.v2"
+          runtime_engine = ""
+          runtime_root = ""
+          privileged_without_host_devices = false
+          base_runtime_spec = ""
+          [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.orion.options]
+            BinaryName = "{{ containerd_orion_binary }}"
+            SystemdCgroup = true
+{% endif %}
 
     # CNI 网络
     [plugins."io.containerd.grpc.v1.cri".cni]
       bin_dir = "/opt/cni/bin"
       conf_dir = "/etc/cni/net.d"
+{% if containerd_orion_enabled | default(false) | bool %}
+
+  # orion 厂商文档要求的段(1.7 下不生效, 为对齐交付清单保留)
+  [plugins."io.containerd.runc.v2"]
+    shim = "containerd-shim"
+    runtime = "orion-container-runtime"
+    runtime_root = ""
+    no_shim = false
+    shim_debug = false
+{% endif %}

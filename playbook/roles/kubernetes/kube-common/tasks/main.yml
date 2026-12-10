@@ -112,3 +112,9 @@
   include_tasks: sync-etcd-cert.yml
   when: "'k8s_master' in group_names"
 
+- name: 准备 apiserver 加密配置(encryption-provider-config)
+  include_tasks: encryption-config.yml
+  when:
+    - "'k8s_master' in group_names"
+    - apiserver_encryption_enabled | default(false) | bool
+

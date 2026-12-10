@@ -1,0 +1,112 @@
+# apiserver --encryption-provider-config 文件, 须在 init/join 前就位。
+# 密钥来源: 控制机副本 > 首 master 已有(取回) > 新生成。节点上已有且不同则报错, 不覆盖。
+
+- name: "[Encryption] 控制机持久化目录"
+  set_fact:
+    _enc_dir: "{{ playbook_dir }}/roles/certs/files/encryption-{{ etcd_cluster_name | default('default') }}"
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: "[Encryption] 控制机是否已有密钥文件"
+  stat:
+    path: "{{ _enc_dir }}/encryption-secret.yaml"
+  register: _enc_local
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: "[Encryption] 首 master 是否已有密钥文件"
+  stat:
+    path: "{{ apiserver_encryption_config_path }}"
+  register: _enc_first
+  run_once: true
+  delegate_to: "{{ groups['k8s_master'][0] }}"
+  become: true
+
+- name: "[Encryption] 创建控制机持久化目录"
+  file:
+    path: "{{ _enc_dir }}"
+    state: directory
+    mode: "0700"
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: "[Encryption] 控制机没有、首 master 有 -> 取回首 master 的密钥文件"
+  fetch:
+    src: "{{ apiserver_encryption_config_path }}"
+    dest: "{{ _enc_dir }}/encryption-secret.yaml"
+    flat: yes
+  run_once: true
+  delegate_to: "{{ groups['k8s_master'][0] }}"
+  become: true
+  when:
+    - not _enc_local.stat.exists
+    - _enc_first.stat.exists
+
+- name: "[Encryption] 两边都没有 -> 生成 32 字节随机密钥"
+  shell: head -c 32 /dev/urandom | base64 | tr -d '\n'
+  register: _enc_key
+  run_once: true
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when:
+    - not _enc_local.stat.exists
+    - not _enc_first.stat.exists
+
+- name: "[Encryption] 写入控制机持久化副本"
+  template:
+    src: encryption-secret.yaml.j2
+    dest: "{{ _enc_dir }}/encryption-secret.yaml"
+    mode: "0600"
+  run_once: true
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when:
+    - not _enc_local.stat.exists
+    - not _enc_first.stat.exists
+
+- name: "[Encryption] 读取控制机副本校验和"
+  stat:
+    path: "{{ _enc_dir }}/encryption-secret.yaml"
+  register: _enc_local_final
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: "[Encryption] 创建节点上的配置目录"
+  file:
+    path: "{{ apiserver_encryption_config_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: "[Encryption] 分发密钥文件(已存在则不覆盖)"
+  copy:
+    src: "{{ _enc_dir }}/encryption-secret.yaml"
+    dest: "{{ apiserver_encryption_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+    force: no
+  become: true
+
+- name: "[Encryption] 读取节点上密钥文件校验和"
+  stat:
+    path: "{{ apiserver_encryption_config_path }}"
+  register: _enc_node
+  become: true
+
+- name: "[Encryption] 校验 —— 节点密钥与控制机副本一致"
+  assert:
+    that:
+      - _enc_node.stat.checksum == _enc_local_final.stat.checksum
+    fail_msg: >-
+      {{ inventory_hostname }} 的 {{ apiserver_encryption_config_path }} 与控制机副本
+      {{ _enc_dir }}/encryption-secret.yaml 不一致, 确认集群在用哪份后手工同步再重跑
+    success_msg: "加密配置一致: {{ apiserver_encryption_config_path }}"

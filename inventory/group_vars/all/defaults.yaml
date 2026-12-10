@@ -576,6 +576,14 @@ kube_proxy_mode: ipvs
 nodeport_addresses:
   - 0.0.0.0/0
 
+# ---- kube-apiserver 可选参数(仅 kubeadm init 时生效) ----
+# etcd 中 Secret 加密。密钥副本在 playbook/roles/certs/files/encryption-<etcd_cluster_name>/, 不入库, 要备份
+apiserver_encryption_enabled: false
+apiserver_encryption_config_path: /opt/kubernetes/encryption-secret.yaml
+# NodePort 范围, 空 = 默认 30000-32767。
+# ⚠ 10000-65535 会与 kubelet 10250 等监听端口、出站临时端口 32768-60999 重叠
+service_node_port_range: ""
+
 
 # ############################################################################
 # ## apiserver 入口与负载均衡(LB / VRRP)

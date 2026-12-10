@@ -39,6 +39,24 @@ apiServer:
   extraArgs:
     - name: bind-address
       value: 0.0.0.0                 # apiserver 默认已监听 0.0.0.0,这里显式写一份
+{% if apiserver_encryption_enabled | default(false) | bool %}
+    # 文件由 kube-common/tasks/encryption-config.yml 下发
+    - name: encryption-provider-config
+      value: {{ apiserver_encryption_config_path }}
+{% endif %}
+{% if (service_node_port_range | default('') | trim | length) > 0 %}
+    - name: service-node-port-range
+      value: "{{ service_node_port_range | trim }}"
+{% endif %}
+{% if apiserver_encryption_enabled | default(false) | bool %}
+  # kubeadm 默认不挂这个目录, 不挂 apiserver 起不来
+  extraVolumes:
+    - name: encryption-config
+      hostPath: {{ apiserver_encryption_config_path | dirname }}
+      mountPath: {{ apiserver_encryption_config_path | dirname }}
+      readOnly: true
+      pathType: DirectoryOrCreate
+{% endif %}
 controllerManager:
   extraArgs:
     - name: bind-address
