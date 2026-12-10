@@ -1,7 +1,1 @@
 accelerator_type: "none"
-
-# orion 池化运行时(专项, 仅 containerd 1.x)。开启后默认接管 default_runtime, 需先装好二进制。
-# 只给部分节点开: 在 inventory 机器行写 containerd_orion_enabled=true
-containerd_orion_enabled: false
-containerd_orion_binary: /usr/bin/orion-container-runtime
-containerd_orion_default: true    # false = 只注册, 不设为默认

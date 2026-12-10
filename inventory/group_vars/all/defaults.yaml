@@ -269,6 +269,11 @@ containerd_config_version: "{{ 3 if (containerd_version.split('.')[0] | int) >= 
 # containerd 数据目录(等同 docker data-root)。默认放在 container_base 下; 与 container_base 解耦,
 # 可在 env.yaml 单独指到另一块数据盘(先用 mount-disk 的 data_disks 挂好), kubelet 仍在 container_base。
 containerd_root: "{{ container_base }}/containerd"
+# orion 池化运行时(专项, 仅 containerd 1.x)。开启后默认接管 default_runtime, 需先装好二进制。
+# 只给部分节点开: 在 inventory 机器行写 containerd_orion_enabled=true
+containerd_orion_enabled: false
+containerd_orion_binary: /usr/bin/orion-container-runtime
+containerd_orion_default: true    # false = 只注册, 不设为默认
 
 # ================= Harbor 信息 =================
 harbor_admin_username: admin
