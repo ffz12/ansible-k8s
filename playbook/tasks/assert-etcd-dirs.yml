@@ -1,0 +1,16 @@
+# etcd 目录防误配: etcd-common 会把这些目录 chown 给 etcd 用户, etcd-destroy 会整目录删除。
+# 写成 /usr/local/bin 这类公共目录 = 改掉系统目录属主 / 连 kubeadm、kubectl 一起删掉。
+- name: 预检 —— etcd 目录必须是 etcd 专用目录
+  assert:
+    that:
+      - "'etcd' in (item.value | string)"
+      - (item.value | string | regex_replace('/+$', '')) != (kube_bin_dir | default('/usr/local/bin') | regex_replace('/+$', ''))
+    fail_msg: "{{ item.key }}={{ item.value }} 不是 etcd 专用目录(路径须含 etcd, 且不能是 kube_bin_dir), 已中止"
+  loop:
+    - { key: etcd_install_dir, value: "{{ etcd_install_dir }}" }
+    - { key: etcd_data_dir, value: "{{ etcd_data_dir }}" }
+    - { key: etcd_conf_dir, value: "{{ etcd_conf_dir }}" }
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  run_once: true
+  delegate_to: localhost

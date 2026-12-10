@@ -16,6 +16,9 @@
   run_once: true
   delegate_to: localhost
 
+- name: 预检 etcd 目录
+  include_tasks: "{{ playbook_dir }}/tasks/assert-etcd-dirs.yml"
+
 - name: Stop etcd
   systemd:
     name: etcd

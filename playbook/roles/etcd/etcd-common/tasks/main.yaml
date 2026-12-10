@@ -17,6 +17,9 @@
   run_once: true
   delegate_to: localhost
 
+- name: 预检 etcd 目录
+  include_tasks: "{{ playbook_dir }}/tasks/assert-etcd-dirs.yml"
+
 - name: 创建 etcd 组
   group:
     name: "{{ etcd_group }}"
