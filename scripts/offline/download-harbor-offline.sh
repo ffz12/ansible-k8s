@@ -18,9 +18,12 @@
 set -e
 
 # -------- 版本(harbor 与 group_vars/all/defaults.yaml 的 harbor_offline_images 对齐) --------
-# 用法: HARBOR=2.15.5 bash scripts/offline/download-harbor-offline.sh   (不写 = 2.11.2)
+# 用法: bash scripts/offline/download-harbor-offline.sh   (版本取 env.yaml 的 harbor_version; 临时指定: HARBOR=2.15.5)
 # 只支持 defaults.yaml 里 harbor_profiles 登记的版本; 缓存组件名与安装程序目录按版本取
-HARBOR="${HARBOR:-2.11.2}"   # goharbor 组件镜像 tag -> <组件>-v$HARBOR.tar.gz
+# 优先级: 环境变量 HARBOR= > versions.env(env.yaml 的 harbor_version) > 2.11.2
+_HARBOR_OV="${HARBOR:-}"
+[ -f "$(dirname "$0")/versions.env" ] && . "$(dirname "$0")/versions.env"
+HARBOR="${_HARBOR_OV:-${HARBOR:-2.11.2}}"   # goharbor 组件镜像 tag -> <组件>-v$HARBOR.tar.gz
 COMPOSE="2.32.4"       # 与 docker_arch_map[].compose 保持一致(换版本核对 releases)
 case "$HARBOR" in
   2.11.2) CACHE=redis-photon;  INSTALLER_DIR=harbor ;;
