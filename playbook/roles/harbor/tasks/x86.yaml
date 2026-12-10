@@ -1,3 +1,10 @@
+- name: 预检 —— harbor_version 必须在 harbor_profiles 里登记
+  assert:
+    that: harbor_version in harbor_profiles
+    fail_msg: "harbor_version={{ harbor_version }} 未登记, 可选: {{ harbor_profiles.keys() | list }}"
+  run_once: true
+  delegate_to: localhost
+
 - name: 拷贝镜像
   copy: src={{ offline_artifacts }}/harbor/x86/{{ item }} dest={{ harbor_copy_path }}
   loop:  "{{ harbor_offline_images }}"
@@ -5,9 +12,10 @@
   shell: |
       docker load -i {{ harbor_copy_path }}/{{ item }} 
   loop: "{{ harbor_offline_images }}"
+# 安装程序目录按版本区分, 节点上统一落到 {{ harbor_copy_path }}/harbor/
 - name: 拷贝文件
-  copy: src={{ offline_artifacts }}/harbor/x86/harbor dest={{ harbor_copy_path }}  backup=no mode=0755
-- name: 拷贝docker-compose 
+  copy: src={{ offline_artifacts }}/harbor/x86/{{ harbor_profile.installer_dir }}/ dest={{ harbor_copy_path }}/harbor/  backup=no mode=0755
+- name: 拷贝docker-compose
   copy: src={{ offline_artifacts }}/harbor/x86/docker-compose.x86  dest=/usr/local/bin/docker-compose mode=0755
 - name: 拷贝harbor.yml
-  template: src=harbor.yml.j2 dest={{ harbor_copy_path }}/harbor/harbor.yml mode=0755
+  template: src={{ harbor_profile.template }} dest={{ harbor_copy_path }}/harbor/harbor.yml mode=0755

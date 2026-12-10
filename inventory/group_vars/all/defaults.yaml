@@ -282,33 +282,29 @@ password: root123                        # harbor 数据库密码,建议改
 # harbor 里存 k8s 镜像的项目名; 不填默认 kubernetes。镜像前缀 registry = <harbor_dns>/<harbor_project>
 #harbor_project: kubernetes
 
-# ================= Harbor 镜像清单 =================
-harbor_offline_images:
-- harbor-exporter-v2.11.2.tar.gz
-- redis-photon-v2.11.2.tar.gz
-- trivy-adapter-photon-v2.11.2.tar.gz
-- harbor-registryctl-v2.11.2.tar.gz
-- registry-photon-v2.11.2.tar.gz
-- nginx-photon-v2.11.2.tar.gz
-- harbor-log-v2.11.2.tar.gz
-- harbor-jobservice-v2.11.2.tar.gz
-- harbor-core-v2.11.2.tar.gz
-- harbor-portal-v2.11.2.tar.gz
-- harbor-db-v2.11.2.tar.gz
-- prepare-v2.11.2.tar.gz
-harbor_images:
-- goharbor/redis-photon:v2.11.2
-- goharbor/harbor-registryctl:v2.11.2
-- goharbor/registry-photon:v2.11.2
-- goharbor/nginx-photon:v2.11.2
-- goharbor/harbor-log:v2.11.2
-- goharbor/harbor-jobservice:v2.11.2
-- goharbor/harbor-core:v2.11.2
-- goharbor/harbor-portal:v2.11.2
-- goharbor/harbor-db:v2.11.2
-- goharbor/prepare:v2.11.2
-- goharbor/harbor-exporter:v2.11.2
-- goharbor/trivy-adapter-photon:v2.11.2
+# ================= Harbor 版本 / 镜像清单(x86) =================
+# 只能选 harbor_profiles 里登记过的版本。2.15.5 修复 nginx CVE-2025-23419; 只用于新装, 不支持从 2.11 原地升级
+harbor_version: "2.11.2"
+# template: harbor.yml 模板; installer_dir: offline/artifacts/harbor/x86/ 下的安装程序目录; cache: 缓存组件镜像名
+harbor_profiles:
+  "2.11.2": { template: harbor.yml.j2,       installer_dir: harbor,         cache: redis-photon }
+  "2.15.5": { template: harbor.yml.v2.15.j2, installer_dir: harbor-v2.15.5, cache: valkey-photon }
+harbor_profile: "{{ harbor_profiles[harbor_version] }}"
+harbor_components:
+- harbor-exporter
+- "{{ harbor_profile.cache }}"
+- trivy-adapter-photon
+- harbor-registryctl
+- registry-photon
+- nginx-photon
+- harbor-log
+- harbor-jobservice
+- harbor-core
+- harbor-portal
+- harbor-db
+- prepare
+harbor_offline_images: "{{ harbor_components | map('regex_replace', '$', '-v' ~ harbor_version ~ '.tar.gz') | list }}"
+harbor_images: "{{ harbor_components | map('regex_replace', '^', 'goharbor/') | map('regex_replace', '$', ':v' ~ harbor_version) | list }}"
 harbor_images_aarch64:
 - harbor-core-v2.13.0-aarch64.tar.gz
 - harbor-db-v2.13.0-aarch64.tar.gz

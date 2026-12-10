@@ -18,11 +18,18 @@
 set -e
 
 # -------- 版本(harbor 与 group_vars/all/defaults.yaml 的 harbor_offline_images 对齐) --------
-HARBOR="2.11.2"        # goharbor 组件镜像 tag -> <组件>-v$HARBOR.tar.gz
+# 用法: HARBOR=2.15.5 bash scripts/offline/download-harbor-offline.sh   (不写 = 2.11.2)
+# 只支持 defaults.yaml 里 harbor_profiles 登记的版本; 缓存组件名与安装程序目录按版本取
+HARBOR="${HARBOR:-2.11.2}"   # goharbor 组件镜像 tag -> <组件>-v$HARBOR.tar.gz
 COMPOSE="2.32.4"       # 与 docker_arch_map[].compose 保持一致(换版本核对 releases)
+case "$HARBOR" in
+  2.11.2) CACHE=redis-photon;  INSTALLER_DIR=harbor ;;
+  2.15.5) CACHE=valkey-photon; INSTALLER_DIR=harbor-v2.15.5 ;;
+  *) echo "不支持 HARBOR=$HARBOR, 可选 2.11.2 / 2.15.5(与 defaults.yaml 的 harbor_profiles 对齐)"; exit 1 ;;
+esac
 
 # 12 个组件(= harbor_offline_images 去掉 -v$HARBOR.tar.gz;也 == goharbor/<组件> 镜像名)
-COMPONENTS="harbor-exporter redis-photon trivy-adapter-photon harbor-registryctl \
+COMPONENTS="harbor-exporter $CACHE trivy-adapter-photon harbor-registryctl \
 registry-photon nginx-photon harbor-log harbor-jobservice harbor-core harbor-portal \
 harbor-db prepare"
 
@@ -84,23 +91,25 @@ fi
 
 # ========== 3. harbor 安装程序目录(prepare / install.sh / common.sh / compose 模板) ==========
 # ⚠ 镜像只是「运行时」, 装 harbor 还需官方安装包里的脚本目录 —— x86.yaml 的「拷贝文件」那步
-#   copy src=.../harbor/x86/harbor 取的就是它。缺了它 install.sh 会报
+#   copy src=.../harbor/x86/<installer_dir> 取的就是它。缺了它 install.sh 会报
 #   "./install.sh: line 67: ./prepare: No such file or directory" (rc=127)。
 # 取 harbor-offline-installer(含全部脚本), 解出 harbor/ 目录; 里面自带的镜像 tar 不需要
 # (镜像已由上面 skopeo 单独拉好), 解完删掉省空间。
-if [ -x "$D/harbor/install.sh" ] && [ -x "$D/harbor/prepare" ]; then
-  say "跳过(已存在) harbor 安装程序目录"
+if [ -x "$D/$INSTALLER_DIR/install.sh" ] && [ -x "$D/$INSTALLER_DIR/prepare" ]; then
+  say "跳过(已存在) $INSTALLER_DIR 安装程序目录"
 else
   installer="harbor-offline-installer-v$HARBOR.tgz"
   url="$DAO/github.com/goharbor/harbor/releases/download/v$HARBOR/$installer"
   for i in 1 2 3 4 5; do
     say "curl $url"
     if curl -fSL --retry 3 -o "$D/$installer" "$url"; then
-      say "解出 harbor/ 安装程序目录"
-      rm -rf "$D/harbor"
-      tar xzf "$D/$installer" -C "$D"
+      say "解出安装程序目录 -> $INSTALLER_DIR/"
+      # 包里顶层目录固定叫 harbor/, 先解到临时目录再改名, 不碰其他版本的目录
+      tmp="$D/.extract-$HARBOR"; rm -rf "$tmp" "$D/$INSTALLER_DIR"; mkdir -p "$tmp"
+      tar xzf "$D/$installer" -C "$tmp"
+      mv "$tmp/harbor" "$D/$INSTALLER_DIR"; rm -rf "$tmp"
       # 安装包自带的镜像 tar 很大且已单独拉过, 删掉
-      rm -f "$D/harbor"/*.tar.gz "$D/harbor"/*.tar
+      rm -f "$D/$INSTALLER_DIR"/*.tar.gz "$D/$INSTALLER_DIR"/*.tar
       rm -f "$D/$installer"
       break
     fi
@@ -110,7 +119,7 @@ else
 fi
 
 # 校验: 角色依赖的关键文件必须在, 否则现在就报错(而不是部署到节点上才 rc=127)
-for f in harbor/install.sh harbor/prepare harbor/common.sh; do
+for f in $INSTALLER_DIR/install.sh $INSTALLER_DIR/prepare $INSTALLER_DIR/common.sh; do
   [ -e "$D/$f" ] || { echo "✗ 缺 $D/$f —— harbor 安装程序目录不完整, 部署会失败"; exit 1; }
 done
 say "harbor 安装程序目录校验通过(install.sh / prepare / common.sh 均在)"
