@@ -102,7 +102,7 @@ redis:
   type: internal
   internal:
     image:
-      repository: {{ _hk_repo }}/redis-photon
+      repository: {{ _hk_repo }}/{{ harbor_profile.cache }}
       tag: {{ harbor_k8s_image_tag }}
     nodeSelector: {{ harbor_k8s_node_selector | to_json }}
 

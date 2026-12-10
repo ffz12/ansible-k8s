@@ -285,11 +285,15 @@ password: root123                        # harbor 数据库密码,建议改
 # ================= Harbor 版本 / 镜像清单(x86) =================
 # 只能选 harbor_profiles 里登记过的版本。2.15.5 修复 nginx CVE-2025-23419; 只用于新装, 不支持从 2.11 原地升级
 harbor_version: "2.11.2"
-# template: harbor.yml 模板; installer_dir: offline/artifacts/harbor/x86/ 下的安装程序目录; cache: 缓存组件镜像名
+# template: harbor.yml 模板; installer_dir: offline/artifacts/harbor/x86/ 下的安装程序目录;
+# cache: 缓存组件镜像名; chart: harbor-k8s 用的 helm chart 版本(appVersion = 本版本)
 harbor_profiles:
-  "2.11.2": { template: harbor.yml.j2,       installer_dir: harbor,         cache: redis-photon }
-  "2.15.5": { template: harbor.yml.v2.15.j2, installer_dir: harbor-v2.15.5, cache: valkey-photon }
+  "2.11.2": { template: harbor.yml.j2,       installer_dir: harbor,         cache: redis-photon,  chart: "1.15.2" }
+  "2.15.5": { template: harbor.yml.v2.15.j2, installer_dir: harbor-v2.15.5, cache: valkey-photon, chart: "1.19.5" }
 harbor_profile: "{{ harbor_profiles[harbor_version] }}"
+# harbor-k8s 离线时复用装机 Harbor 本地已 load 的镜像, 所以版本跟随 harbor_version
+harbor_k8s_chart_version: "{{ harbor_profile.chart }}"
+harbor_k8s_image_tag: "v{{ harbor_version }}"
 harbor_components:
 - harbor-exporter
 - "{{ harbor_profile.cache }}"
