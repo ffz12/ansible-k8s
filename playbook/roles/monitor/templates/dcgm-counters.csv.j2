@@ -72,8 +72,8 @@ DCGM_FI_DEV_NVLINK_BANDWIDTH_TOTAL,            counter, Total number of NVLink b
 # ---- VGPU / 许可 ----
 DCGM_FI_DEV_VGPU_LICENSE_STATUS,        gauge, vGPU License status.
 
-# ---- 显存利用率 ----
-DCGM_FI_DEV_MEM_COPY_UTIL_SAMPLES,      gauge, Memory utilization samples.
+# DCGM_FI_DEV_MEM_COPY_UTIL_SAMPLES 不是 exporter 认识的字段(go-dcgm 字段表里没有),
+# 写进来 exporter 直接启动失败; 显存利用率用上面的 DCGM_FI_DEV_MEM_COPY_UTIL。
 
 # ============================================================================
 #  profiling(PROF)指标 —— 需要容器有 SYS_ADMIN, 且 DCGM 库版本认得当前驱动。
