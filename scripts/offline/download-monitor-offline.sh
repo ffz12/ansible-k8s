@@ -8,13 +8,14 @@
 #    · 这些 tar 不进 git, 换机器用 rsync 拷 offline/ 过去
 #
 #  用法: bash scripts/offline/download-monitor-offline.sh [dcgm版本]
-#        默认 4.5.2-4.8.1-ubuntu22.04(与 role 默认值一致)
+#        不写版本 = versions.env 里的 DCGM(即 group_vars 的 dcgm_exporter_version)
 #        架构由 ARCH 控制: ARCH=amd64 bash ...(默认 all = amd64 + arm64)
 #  依赖: skopeo(按架构精确拉, 不依赖 docker daemon)
 # =============================================================================
 set -e
 
-DCGM_VER="${1:-4.5.2-4.8.1-ubuntu22.04}"
+[ -f "$(dirname "$0")/versions.env" ] && . "$(dirname "$0")/versions.env"
+DCGM_VER="${1:-${DCGM:-4.6.1-4.8.4-ubuntu22.04}}"
 
 # 上游地址。国内拉不动时换成镜像代理(如 docker.m.daocloud.io/<原路径>)
 DCGM_SRC="nvcr.io/nvidia/k8s/dcgm-exporter:${DCGM_VER}"
@@ -50,7 +51,7 @@ pull() {
 }
 
 for a in $ARCHS; do
-  pull "$DCGM_SRC" "dcgm-exporter.tar.gz" "$a"
+  pull "$DCGM_SRC" "dcgm-exporter-${DCGM_VER}.tar.gz" "$a"   # 文件名带版本, 与 role 的 dcgm_exporter_tar 一致
 done
 
 say "完成, 产物:"

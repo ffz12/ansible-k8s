@@ -24,15 +24,9 @@ monitor_servicemonitor_labels: {}
 monitor_scrape_interval: 30s
 
 # ---- dcgm-exporter ----
-# tag 格式: <DCGM 库版本>-<exporter 版本>-<系统>
-# ⚠ 第一段(DCGM 库版本)必须认得节点上的 GPU 驱动, 否则 profiling(DCGM_FI_PROF_*)全空 ——
-#   DEV 指标正常、启动日志也会打 "queried profiling metric groups count=N"(那只是枚举能力),
-#   但运行时一个 PROF 指标都采不到。
-#   H100 + 驱动 590.48.01 现网实测: DCGM 4.5.2 全空, 换到 4.6.1 才出数。
-#   换版本只改这里 + 重新 apply, 滚动重启 exporter(秒级断档, 不碰驱动、不打断 GPU 任务)。
-#   往【新】版本换, 别往旧的换(dcgm:v1.1.1 是 DCGM 3.3.9, 对新驱动更不兼容)。
-dcgm_exporter_version: "4.6.1-4.8.4-ubuntu22.04"
-dcgm_exporter_tar: dcgm-exporter.tar.gz
+# 版本 dcgm_exporter_version 在 group_vars/all/defaults.yaml(离线下载脚本也读它)
+# tar 文件名带版本: 换版本后旧 tar 不会被误用(曾把 4.5.2 的 tar 打成 4.6.1 的 tag 推进 Harbor)
+dcgm_exporter_tar: "dcgm-exporter-{{ dcgm_exporter_version }}.tar.gz"
 dcgm_exporter_image: "{{ registry }}/dcgm-exporter:{{ dcgm_exporter_version }}"
 # dcgm 是 NVIDIA 专用, 只在 N 卡节点跑(不用通用的 gpu=true —— dcu/npu 节点跑它没意义)
 dcgm_exporter_node_label: nvidia
