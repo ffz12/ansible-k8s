@@ -1,0 +1,118 @@
+---
+# NFS CSI Driver: 给 k8s 提供基于【已有 NFS 服务】的动态卷(RWX)。不装 NFS 服务端。
+# 官方清单原样放在 files/v<版本>/, 部署时只把镜像前缀 registry.k8s.io/sig-storage/ 换掉。
+
+- name: "[nfs-csi] 预检 —— NFS 地址和共享路径必须配置"
+  assert:
+    that:
+      - (nfs_csi_server | default('') | trim | length) > 0
+      - (nfs_csi_share | default('') | trim | length) > 0
+    fail_msg: >-
+      env.yaml 里要写 nfs_csi_server(NFS 服务端 IP/域名, 不带 nfs://)和
+      nfs_csi_share(客户端实际能 mount 的导出路径, NFSv4 受服务端伪根影响, 以 showmount/实际 mount 为准)。
+
+- name: "[nfs-csi] 读取官方清单"
+  set_fact:
+    _nfs_manifests: "{{ _nfs_manifests | default({}) | combine({item: lookup('file', 'v' ~ nfs_csi_version ~ '/' ~ item)}) }}"
+  loop: "{{ nfs_csi_manifest_files }}"
+
+# 清单里的镜像必须与 nfs_csi_images 一致, 否则离线时推了 A 版本、清单里跑 B 版本(dcgm 那次就是这样)
+- name: "[nfs-csi] 预检 —— 清单镜像与 nfs_csi_images 一致"
+  assert:
+    that: _nfs_used | difference(nfs_csi_images) | length == 0 and nfs_csi_images | difference(_nfs_used) | length == 0
+    fail_msg: "清单里的镜像 {{ _nfs_used }} 与 nfs_csi_images {{ nfs_csi_images }} 不一致, 换版本时两边要一起改"
+  vars:
+    _nfs_used: "{{ _nfs_manifests.values() | join('\n') | regex_findall('registry\\.k8s\\.io/sig-storage/(\\S+)') | unique | sort }}"
+
+- name: "[nfs-csi] 推镜像到 Harbor(仅离线)"
+  include_tasks: "{{ playbook_dir }}/tasks/sync-offline-image.yml"
+  vars:
+    _img_name: "{{ _nfs_img }}"
+    _img_src: "{{ nfs_csi_src_dir }}"
+    _img_tar: "{{ _nfs_img | regex_replace(':', '-') }}.tar.gz"
+    _img_dst: "{{ registry }}/{{ _nfs_img }}"
+    _img_tmp: "{{ nfs_csi_tmp_dir }}"
+  loop: "{{ nfs_csi_images }}"
+  loop_control:
+    loop_var: _nfs_img
+  when: is_offline | default(false) | bool
+
+- name: "[nfs-csi] 创建 manifest 目录"
+  file:
+    path: "{{ nfs_csi_manifest_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: "[nfs-csi] 渲染驱动清单(替换镜像前缀)"
+  copy:
+    content: "{{ _nfs_manifests[item] | replace('registry.k8s.io/sig-storage/', _nfs_repo ~ '/') }}"
+    dest: "{{ nfs_csi_manifest_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ nfs_csi_manifest_files }}"
+  vars:
+    _nfs_repo: "{{ registry if (is_offline | default(false) | bool) else nfs_csi_online_repo }}"
+
+- name: "[nfs-csi] apply 驱动(rbac -> CSIDriver -> controller -> node)"
+  command: kubectl apply -f {{ nfs_csi_manifest_dir }}/{{ item }}
+  loop: "{{ nfs_csi_manifest_files }}"
+  register: _nfs_apply
+  changed_when: "'configured' in _nfs_apply.stdout or 'created' in _nfs_apply.stdout"
+  when: not ansible_check_mode
+
+- name: "[nfs-csi] 等 controller / node 就绪"
+  command: kubectl -n kube-system rollout status {{ item }} --timeout={{ nfs_csi_wait_timeout }}s
+  loop:
+    - deployment/csi-nfs-controller
+    - daemonset/csi-nfs-node
+  changed_when: false
+  when: not ansible_check_mode
+
+# StorageClass 的 provisioner/parameters/reclaimPolicy 等建好后不可改, apply 会报 Forbidden。
+# 已存在就不动它, 只核对 server/share 是否与配置一致; 换 NFS 地址应新建一个 StorageClass。
+- name: "[nfs-csi] 查已有 StorageClass"
+  command: kubectl get sc {{ nfs_csi_storage_class }} -o jsonpath='{.parameters.server}|{.parameters.share}'
+  register: _nfs_sc
+  changed_when: false
+  failed_when: false
+
+- name: "[nfs-csi] ⚠ 已有 StorageClass 与配置不一致(未修改)"
+  debug:
+    msg: >-
+      StorageClass {{ nfs_csi_storage_class }} 已存在, 实际 server|share = {{ _nfs_sc.stdout }},
+      配置是 {{ nfs_csi_server }}|{{ nfs_csi_share }}。StorageClass 参数不可原地修改, 本次未动它;
+      要用新地址请换 nfs_csi_storage_class 名字新建, 不要删旧的(已有 PV 还在用)。
+  when:
+    - _nfs_sc.rc == 0
+    - _nfs_sc.stdout != (nfs_csi_server ~ '|' ~ nfs_csi_share)
+
+- name: "[nfs-csi] 渲染 StorageClass"
+  template:
+    src: storageclass.yaml.j2
+    dest: "{{ nfs_csi_manifest_dir }}/storageclass.yaml"
+    mode: "0644"
+
+- name: "[nfs-csi] 创建 StorageClass(仅不存在时)"
+  command: kubectl apply -f {{ nfs_csi_manifest_dir }}/storageclass.yaml
+  when:
+    - _nfs_sc.rc != 0
+    - not ansible_check_mode
+
+- name: "[nfs-csi] 查看状态"
+  shell: |
+    echo "--- Pod ---"
+    kubectl -n kube-system get pod -l 'app in (csi-nfs-controller,csi-nfs-node)' -o wide 2>&1
+    echo "--- CSIDriver ---"
+    kubectl get csidriver nfs.csi.k8s.io 2>&1
+    echo "--- StorageClass ---"
+    kubectl get sc {{ nfs_csi_storage_class }} 2>&1
+  args:
+    executable: /bin/bash
+  register: _nfs_status
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: "[nfs-csi] 结果"
+  debug:
+    msg: "{{ _nfs_status.stdout_lines | default([]) + ['读写验证: docs/插件.md 的 nfs-csi 验收步骤(测试 PVC + Pod)'] }}"
+  when: not ansible_check_mode

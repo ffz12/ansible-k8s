@@ -1,0 +1,22 @@
+# 由 roles/nfs-csi 渲染。建好后 parameters/reclaimPolicy 等不可改, 换 NFS 地址请新建一个 StorageClass。
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ nfs_csi_storage_class }}
+{% if nfs_csi_default_class | bool %}
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+{% endif %}
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: "{{ nfs_csi_server }}"
+  share: "{{ nfs_csi_share }}"
+reclaimPolicy: {{ nfs_csi_reclaim_policy }}
+volumeBindingMode: {{ nfs_csi_binding_mode }}
+allowVolumeExpansion: {{ nfs_csi_allow_expansion | bool | lower }}
+{% if nfs_csi_mount_options | length > 0 %}
+mountOptions:
+{% for o in nfs_csi_mount_options %}
+  - {{ o }}
+{% endfor %}
+{% endif %}

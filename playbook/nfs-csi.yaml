@@ -1,0 +1,12 @@
+# 部署 NFS CSI Driver + StorageClass(基于已有 NFS 服务, 不装服务端)。
+#
+#   ansible-playbook playbook/nfs-csi.yaml
+#   ansible-playbook playbook/nfs-csi.yaml --check --diff     # 预览渲染结果, 不 apply
+#
+# 前提: env.yaml 写好 nfs_csi_server / nfs_csi_share。在线/离线由 is_offline 决定,
+# 离线镜像放 offline/artifacts/nfs-csi/images/<架构>/(见 scripts/offline/download-nfs-csi-offline.sh)。
+- name: 部署 NFS CSI Driver
+  hosts: "{{ (groups['k8s_master'] | default([]))[:1] }}"   # 仅首台 master
+  gather_facts: no
+  roles:
+    - nfs-csi

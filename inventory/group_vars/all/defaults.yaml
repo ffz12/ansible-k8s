@@ -301,6 +301,32 @@ harbor_k8s_image_tag: "v{{ harbor_version }}"
 # ⚠ nvcr.io 的 -ubuntu22.04 变体只出到 4.5.2-4.8.1, 之后不带后缀的 tag 就是 distroless 镜像(无 shell)
 # 改这里后要重新下离线 tar(download-monitor-offline.sh 读同一个值)
 dcgm_exporter_version: "4.6.1-4.8.4"
+
+# ================= NFS CSI Driver(playbook/nfs-csi.yaml) =================
+# 基于已有 NFS 服务提供动态卷, 不装 NFS 服务端。server/share 必填(写在 env.yaml)。
+nfs_csi_server: ""                     # NFS 服务端 IP/域名, 不带 nfs://
+nfs_csi_share: ""                      # 客户端实际能 mount 的导出路径(NFSv4 受伪根影响, 别猜服务端本地目录)
+nfs_csi_version: "4.13.5"              # 官方清单在 roles/nfs-csi/files/v<版本>/
+# 与上面版本的官方清单一一对应(role 会校验), 换版本时一起改, 下载脚本也读这个列表
+nfs_csi_images:
+  - csi-node-driver-registrar:v2.17.0
+  - csi-provisioner:v6.3.0
+  - csi-resizer:v2.2.1
+  - csi-snapshotter:v8.6.0
+  - livenessprobe:v2.19.0
+  - nfsplugin:v4.13.5
+nfs_csi_online_repo: "k8s.m.daocloud.io/sig-storage"   # 在线时的镜像源(= registry.k8s.io/sig-storage)
+nfs_csi_storage_class: nfs-csi
+nfs_csi_default_class: false           # true = 设为集群默认 StorageClass
+nfs_csi_reclaim_policy: Retain         # 删 PVC 后保留 PV 和数据(Retain 不等于备份)
+nfs_csi_binding_mode: Immediate
+nfs_csi_allow_expansion: true          # 只是允许发起扩容请求, NFS 子目录本身没有硬配额
+nfs_csi_mount_options: ["nfsvers=4.1"] # 服务端不支持 4.1 时改掉; [] = 不指定
+nfs_csi_manifest_files: [rbac-csi-nfs.yaml, csi-nfs-driverinfo.yaml, csi-nfs-controller.yaml, csi-nfs-node.yaml]
+nfs_csi_src_dir: "{{ offline_artifacts }}/nfs-csi/images"   # 离线 tar: <这里>/<架构>/<镜像>-<tag>.tar.gz
+nfs_csi_tmp_dir: /opt/nfs-csi
+nfs_csi_manifest_dir: /etc/kubernetes/nfs-csi
+nfs_csi_wait_timeout: 300
 harbor_components:
 - harbor-exporter
 - "{{ harbor_profile.cache }}"
