@@ -96,4 +96,11 @@
 
 - name: "[nfs-server] 结果"
   debug:
-    msg: "{{ _nfs_check.stdout_lines + ['客户端验证: mount -t nfs -o nfsvers=4.1 ' ~ (ansible_host | default(inventory_hostname)) ~ ':' ~ nfs_server_exports[0].path ~ ' /mnt'] }}"
+    msg: "{{ _nfs_check.stdout_lines + ['客户端验证(挂到同名目录):'] + _nfs_mount_hints }}"
+  vars:
+    _nfs_mount_hints: >-
+      {%- set h = [] -%}
+      {%- for e in nfs_server_exports -%}
+      {%- set _ = h.append('mkdir -p ' ~ e.path ~ ' && mount -t nfs -o nfsvers=4.1 ' ~ (ansible_host | default(inventory_hostname)) ~ ':' ~ e.path ~ ' ' ~ e.path) -%}
+      {%- endfor -%}
+      {{ h }}
