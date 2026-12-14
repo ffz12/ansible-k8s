@@ -42,9 +42,9 @@
     echo "--- 任取一个 Pod 拉一次指标(有 DCGM_FI_DEV_* 即 exporter 正常) ---"
     pod="$(kubectl -n {{ monitor_namespace }} get pod -l app=dcgm-exporter -o name 2>/dev/null | head -1)"
     if [ -n "$pod" ]; then
-      kubectl -n {{ monitor_namespace }} exec "$pod" -- \
-        sh -c 'curl -s localhost:{{ dcgm_exporter_port }}/metrics 2>/dev/null | grep -c "^DCGM_FI_DEV_"' 2>&1 \
-        | sed 's/^/DCGM_FI_DEV_ 指标条数: /'
+      # 走 apiserver 代理取指标, 不进容器: 4.6.1+ 是 distroless 镜像, 里面没有 sh/curl
+      kubectl get --raw "/api/v1/namespaces/{{ monitor_namespace }}/pods/${pod#pod/}:{{ dcgm_exporter_port }}/proxy/metrics" 2>&1 \
+        | grep -c "^DCGM_FI_DEV_" | sed 's/^/DCGM_FI_DEV_ 指标条数: /'
     else
       echo "没有 Pod(可能没有带标签的节点)"
     fi

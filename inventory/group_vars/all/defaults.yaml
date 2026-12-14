@@ -296,10 +296,11 @@ harbor_k8s_chart_version: "{{ harbor_profile.chart }}"
 harbor_k8s_image_tag: "v{{ harbor_version }}"
 
 # ================= dcgm-exporter(monitor role) =================
-# tag 格式 <DCGM 库版本>-<exporter 版本>-<系统>。DCGM 库版本要认得节点驱动, 否则 PROF 指标全空:
+# tag 格式 <DCGM 库版本>-<exporter 版本>[-系统]。DCGM 库版本要认得节点驱动, 否则 PROF 指标全空:
 #   H100 + 驱动 590.48.01 实测 4.5.2 全空、4.6.1 出数。只往新版本换。
+# ⚠ nvcr.io 的 -ubuntu22.04 变体只出到 4.5.2-4.8.1, 之后不带后缀的 tag 就是 distroless 镜像(无 shell)
 # 改这里后要重新下离线 tar(download-monitor-offline.sh 读同一个值)
-dcgm_exporter_version: "4.6.1-4.8.4-ubuntu22.04"
+dcgm_exporter_version: "4.6.1-4.8.4"
 harbor_components:
 - harbor-exporter
 - "{{ harbor_profile.cache }}"

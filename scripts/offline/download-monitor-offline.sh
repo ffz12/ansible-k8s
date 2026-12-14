@@ -15,7 +15,7 @@
 set -e
 
 [ -f "$(dirname "$0")/versions.env" ] && . "$(dirname "$0")/versions.env"
-DCGM_VER="${1:-${DCGM:-4.6.1-4.8.4-ubuntu22.04}}"
+DCGM_VER="${1:-${DCGM:-4.6.1-4.8.4}}"
 
 # 上游地址。国内拉不动时换成镜像代理(如 docker.m.daocloud.io/<原路径>)
 DCGM_SRC="nvcr.io/nvidia/k8s/dcgm-exporter:${DCGM_VER}"
