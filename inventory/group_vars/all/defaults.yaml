@@ -302,10 +302,17 @@ harbor_k8s_image_tag: "v{{ harbor_version }}"
 # 改这里后要重新下离线 tar(download-monitor-offline.sh 读同一个值)
 dcgm_exporter_version: "4.6.1-4.8.4"
 
+# ================= NFS 服务端(playbook/nfs-server.yaml, inventory 的 [nfs_server] 组) =================
+nfs_server_export_path: /data/nfs
+nfs_server_allow_networks: []          # 必填, 如 ["10.14.64.0/24"]; 写 k8s 节点所在网段
+# no_root_squash: csi 驱动以 root 在共享目录下建子目录, root_squash 会让建目录失败。所以必须限定网段
+nfs_server_export_options: "rw,sync,no_subtree_check,no_root_squash"
+
 # ================= NFS CSI Driver(playbook/nfs-csi.yaml) =================
-# 基于已有 NFS 服务提供动态卷, 不装 NFS 服务端。server/share 必填(写在 env.yaml)。
-nfs_csi_server: ""                     # NFS 服务端 IP/域名, 不带 nfs://
-nfs_csi_share: ""                      # 客户端实际能 mount 的导出路径(NFSv4 受伪根影响, 别猜服务端本地目录)
+# 基于 NFS 服务提供动态卷。[nfs_server] 组有机器时自动取第一台的 ansible_host 和共享目录;
+# 用外部已有的 NFS 就在 env.yaml 写这两项。
+nfs_csi_server: "{{ hostvars[groups['nfs_server'][0]]['ansible_host'] if (groups['nfs_server'] | default([]) | length) > 0 else '' }}"
+nfs_csi_share: "{{ nfs_server_export_path if (groups['nfs_server'] | default([]) | length) > 0 else '' }}"
 nfs_csi_version: "4.13.5"              # 官方清单在 roles/nfs-csi/files/v<版本>/
 # 与上面版本的官方清单一一对应(role 会校验), 换版本时一起改, 下载脚本也读这个列表
 nfs_csi_images:

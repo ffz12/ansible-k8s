@@ -71,6 +71,10 @@
 
 [ceph]
 
+[nfs_server]
+# 用 playbook/nfs-server.yaml 自建 NFS 时填 1 台; 用外部已有 NFS 留空, 在 env.yaml 写 nfs_csi_server/share
+#cpu-001
+
 [cluster:vars]
 # 主机名取清单里的名字, 别改成 ip
 osinit_hostname_policy=inventory

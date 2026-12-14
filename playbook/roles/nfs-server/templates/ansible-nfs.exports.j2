@@ -1,0 +1,3 @@
+# 由 roles/nfs-server 渲染, 手改会被覆盖(改 env.yaml 的 nfs_server_*)。
+{{ nfs_server_export_path }} {% for n in nfs_server_allow_networks %}{{ n }}({{ nfs_server_export_options }}){% if not loop.last %} {% endif %}{% endfor %}
+

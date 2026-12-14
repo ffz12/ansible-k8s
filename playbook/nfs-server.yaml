@@ -1,0 +1,10 @@
+# 部署 NFS 服务端(给 nfs-csi 或其它客户端用)。机器写在 inventory 的 [nfs_server] 组, 一般 1 台。
+#
+#   ansible-playbook -i inventory/hosts playbook/nfs-server.yaml
+#
+# env.yaml 必填 nfs_server_allow_networks; 共享目录默认 /data/nfs(nfs_server_export_path)。
+- name: 部署 NFS 服务端
+  hosts: nfs_server
+  gather_facts: yes
+  roles:
+    - nfs-server

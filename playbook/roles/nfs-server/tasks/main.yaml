@@ -1,0 +1,66 @@
+---
+# NFS 服务端: 建共享目录 + 写 /etc/exports.d/ansible-nfs.exports + 启动服务。
+# 不碰 /etc/exports(机器上原有的导出原样保留)。给 nfs-csi 用时, nfs_csi_server/share 自动取本组第一台。
+
+- name: "[nfs-server] 预检 —— 必须限定允许访问的网段"
+  assert:
+    that: (nfs_server_allow_networks | default([]) | length) > 0
+    fail_msg: >-
+      env.yaml 要写 nfs_server_allow_networks(如 ["10.14.64.0/24"]), 写 k8s 节点所在网段。
+      不给默认值: 默认导出选项是 no_root_squash, 放开给 * 等于任何能连上的机器都能以 root 读写。
+
+- name: "[nfs-server] 检查是否已装服务端程序"
+  stat:
+    path: /usr/sbin/exportfs
+  register: _nfs_bin
+
+# init 装机时已装(离线包里也有); 没装才走包管理器, 离线时依赖 init 配好的本地源
+- name: "[nfs-server] 安装服务端程序"
+  package:
+    name: "{{ 'nfs-kernel-server' if ansible_os_family == 'Debian' else 'nfs-utils' }}"
+    state: present
+  when: not _nfs_bin.stat.exists
+
+- name: "[nfs-server] 创建共享目录"
+  file:
+    path: "{{ nfs_server_export_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Ubuntu 默认没有这个目录; exportfs 会读取其中的 *.exports
+- name: "[nfs-server] 创建 /etc/exports.d"
+  file:
+    path: /etc/exports.d
+    state: directory
+    mode: "0755"
+
+- name: "[nfs-server] 写导出配置"
+  template:
+    src: ansible-nfs.exports.j2
+    dest: /etc/exports.d/ansible-nfs.exports
+    mode: "0644"
+  register: _nfs_exports
+
+- name: "[nfs-server] 启动并设置开机自启"
+  service:
+    name: "{{ 'nfs-kernel-server' if ansible_os_family == 'Debian' else 'nfs-server' }}"
+    state: started
+    enabled: yes
+
+- name: "[nfs-server] 重新加载导出"
+  command: exportfs -ra
+  when: _nfs_exports is changed
+
+- name: "[nfs-server] 校验导出已生效"
+  shell: exportfs -s | grep -F "{{ nfs_server_export_path }}"
+  register: _nfs_check
+  changed_when: false
+  failed_when: _nfs_check.rc != 0
+
+- name: "[nfs-server] 结果"
+  debug:
+    msg:
+      - "{{ _nfs_check.stdout_lines }}"
+      - "客户端验证: mount -t nfs -o nfsvers=4.1 {{ ansible_host }}:{{ nfs_server_export_path }} /mnt"
