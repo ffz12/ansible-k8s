@@ -1,5 +1,14 @@
+{# kubeadm 配置格式: v1beta4 从 1.31 起才有, 1.28~1.30 只认 v1beta3(否则 init 报 experimental API spec not allowed)。
+   两版差异: extraArgs v1beta4 是 name/value 列表、v1beta3 是 map; timeouts / imagePullSerial /
+   证书有效期 / encryptionAlgorithm 只有 v1beta4 有。 #}
+{% set _v4 = (k8s_version.split('.')[1] | int) >= 31 %}
+{% set _api = 'kubeadm.k8s.io/v1beta4' if _v4 else 'kubeadm.k8s.io/v1beta3' %}
+{% macro arg(name, value) -%}
+{% if _v4 %}    - name: {{ name }}
+      value: {{ value }}{% else %}    {{ name }}: {{ value }}{% endif %}
+{%- endmacro %}
 # === InitConfiguration ===
-apiVersion: kubeadm.k8s.io/v1beta4
+apiVersion: {{ _api }}
 bootstrapTokens:
 - groups:
   - system:bootstrappers:kubeadm:default-node-token
@@ -15,9 +24,12 @@ localAPIEndpoint:
 nodeRegistration:
   criSocket: {{ kube_criSocket }}
   imagePullPolicy: IfNotPresent
+{% if _v4 %}
   imagePullSerial: true
+{% endif %}
   name: {{ inventory_hostname }}
   taints: null
+{% if _v4 %}
 timeouts:
   controlPlaneComponentHealthCheck: 4m0s
   discovery: 5m0s
@@ -26,27 +38,28 @@ timeouts:
   kubernetesAPICall: 1m0s
   tlsBootstrap: 5m0s
   upgradeManifests: 5m0s
+{% endif %}
 ---
 # === ClusterConfiguration ===
-apiVersion: kubeadm.k8s.io/v1beta4
+apiVersion: {{ _api }}
 {# controlPlaneEndpoint 无条件写: 没有它, kubeadm 不允许以后再 join 新的 master。 #}
 controlPlaneEndpoint: "{{ apiserver_entry_host }}:{{ apiserver_entry_port }}"
+{% if _v4 %}
 caCertificateValidityPeriod: 876000h
 certificateValidityPeriod: 876000h
+{% else %}
+# ⚠ v1beta3 不能设证书有效期: CA 10 年、组件证书 1 年(kubeadm 默认), 到期前要续签
+{% endif %}
 certificatesDir: /etc/kubernetes/pki
 clusterName: kubernetes
 apiServer:
   extraArgs:
-    - name: bind-address
-      value: 0.0.0.0                 # apiserver 默认已监听 0.0.0.0,这里显式写一份
+{{ arg('bind-address', '0.0.0.0') }}
 {% if apiserver_encryption_enabled | default(false) | bool %}
-    # 文件由 kube-common/tasks/encryption-config.yml 下发
-    - name: encryption-provider-config
-      value: {{ apiserver_encryption_config_path }}
+{{ arg('encryption-provider-config', apiserver_encryption_config_path) }}
 {% endif %}
 {% if (service_node_port_range | default('') | trim | length) > 0 %}
-    - name: service-node-port-range
-      value: "{{ service_node_port_range | trim }}"
+{{ arg('service-node-port-range', '"' ~ (service_node_port_range | trim) ~ '"') }}
 {% endif %}
 {% if apiserver_encryption_enabled | default(false) | bool %}
   # kubeadm 默认不挂这个目录, 不挂 apiserver 起不来
@@ -59,22 +72,20 @@ apiServer:
 {% endif %}
 controllerManager:
   extraArgs:
-    - name: bind-address
-      value: 0.0.0.0                 # 默认 127.0.0.1;改 0.0.0.0 才能远程抓 10257 metrics
-    # 走 CSR 签发的证书(kubelet client / kubelet serving)有效期。默认 8760h(1y) ——
-    # 与上面 caCertificateValidityPeriod/certificateValidityPeriod(876000h=100y)不一致,
-    # 导致 kubelet 那两张证书 1 年就到期。这里对齐 100 年。
+    # bind-address 默认 127.0.0.1, 改 0.0.0.0 才能远程抓 10257 metrics
+{{ arg('bind-address', '0.0.0.0') }}
+    # 走 CSR 签发的证书(kubelet client / kubelet serving)有效期。默认 8760h(1y), 这里对齐 100 年。
     # ⚠ 副作用: kubelet-csr-approver 硬编码上限 367 天, 设成 100 年后它会拒批所有 serving CSR,
-    #   故不能与该审批器共用; serving CSR 改由 playbook/kubelet-serving-cert.yaml 人工批
-    #   (100 年有效期下基本是一次性的事)。
-    - name: cluster-signing-duration
-      value: "{{ kube_signing_duration }}"
+    #   故不能与该审批器共用; serving CSR 改由 playbook/kubelet-serving-cert.yaml 人工批。
+{{ arg('cluster-signing-duration', '"' ~ kube_signing_duration ~ '"') }}
 scheduler:
   extraArgs:
-    - name: bind-address
-      value: 0.0.0.0                 # 默认 127.0.0.1;改 0.0.0.0 才能远程抓 10259 metrics
+    # 默认 127.0.0.1, 改 0.0.0.0 才能远程抓 10259 metrics
+{{ arg('bind-address', '0.0.0.0') }}
 dns: {}
+{% if _v4 %}
 encryptionAlgorithm: RSA-2048
+{% endif %}
 etcd:
   external:
     endpoints:
