@@ -2,7 +2,7 @@
 #
 #   ansible-playbook -i inventory/hosts playbook/nfs-server.yaml
 #
-# env.yaml 必填 nfs_server_allow_networks; 共享目录默认 /data/nfs(nfs_server_export_path)。
+# env.yaml 必填 nfs_server_allow_networks; 共享目录默认 /data/nfs(nfs_server_exports, 可多个)。
 - name: 部署 NFS 服务端
   hosts: nfs_server
   gather_facts: yes

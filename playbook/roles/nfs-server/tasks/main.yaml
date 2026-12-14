@@ -1,13 +1,25 @@
 ---
 # NFS 服务端: 建共享目录 + 写 /etc/exports.d/ansible-nfs.exports + 启动服务。
-# 不碰 /etc/exports(机器上原有的导出原样保留)。给 nfs-csi 用时, nfs_csi_server/share 自动取本组第一台。
+# 不碰 /etc/exports(机器上原有的导出原样保留)。给 nfs-csi 用时, nfs_csi_server/share 自动取本组第一台、第一个目录。
 
-- name: "[nfs-server] 预检 —— 必须限定允许访问的网段"
+- name: "[nfs-server] 预检 —— 共享目录和允许访问的网段"
   assert:
-    that: (nfs_server_allow_networks | default([]) | length) > 0
+    that:
+      - (nfs_server_exports | default([]) | length) > 0
+      - nfs_server_exports | selectattr('path', 'undefined') | list | length == 0
+      - (nfs_server_allow_networks | default([]) | length) > 0
     fail_msg: >-
-      env.yaml 要写 nfs_server_allow_networks(如 ["10.14.64.0/24"]), 写 k8s 节点所在网段。
-      不给默认值: 默认导出选项是 no_root_squash, 放开给 * 等于任何能连上的机器都能以 root 读写。
+      nfs_server_exports 至少一项且每项要有 path; env.yaml 要写 nfs_server_allow_networks(如 ["10.14.64.0/24"])。
+      不给默认值: 默认导出选项是 no_root_squash, 放开给所有机器等于谁连上都能以 root 读写。
+
+- name: "[nfs-server] ⚠ 允许所有机器挂载"
+  debug:
+    msg: >-
+      ⚠ 有导出的客户端写的是 *: 任何能连到 {{ ansible_host | default(inventory_hostname) }}:2049 的机器
+      都能以 root(no_root_squash)读写。测试环境可以, 生产建议换成 k8s 节点网段。
+  when: >-
+    '*' in nfs_server_allow_networks
+    or (nfs_server_exports | selectattr('clients', 'defined') | map(attribute='clients') | flatten | select('equalto', '*') | list | length) > 0
 
 - name: "[nfs-server] 检查是否已装服务端程序"
   stat:
@@ -21,13 +33,33 @@
     state: present
   when: not _nfs_bin.stat.exists
 
+# 同一目录在 /etc/exports 和 exports.d 里各写一份: exportfs 会合并/报冲突, 以后改一处另一处还在
+- name: "[nfs-server] 检查 /etc/exports 里是否已有同名目录"
+  shell: |
+    for p in {{ nfs_server_exports | map(attribute='path') | map('quote') | join(' ') }}; do
+      grep -qE "^[[:space:]]*${p}[[:space:]]" /etc/exports 2>/dev/null && echo "$p"
+    done
+    true
+  register: _nfs_dup
+  changed_when: false
+
+- name: "[nfs-server] ⚠ /etc/exports 里已有同名导出"
+  debug:
+    msg: >-
+      ⚠ {{ _nfs_dup.stdout_lines | join(', ') }} 已写在 /etc/exports 里, 本次又写进 /etc/exports.d/,
+      同一目录两处导出。确认无误后从 /etc/exports 删掉这几行, 再 exportfs -ra。
+  when: _nfs_dup.stdout_lines | length > 0
+
 - name: "[nfs-server] 创建共享目录"
   file:
-    path: "{{ nfs_server_export_path }}"
+    path: "{{ item.path }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  loop: "{{ nfs_server_exports }}"
+  loop_control:
+    label: "{{ item.path }}"
 
 # Ubuntu 默认没有这个目录; exportfs 会读取其中的 *.exports
 - name: "[nfs-server] 创建 /etc/exports.d"
@@ -54,13 +86,14 @@
   when: _nfs_exports is changed
 
 - name: "[nfs-server] 校验导出已生效"
-  shell: exportfs -s | grep -F "{{ nfs_server_export_path }}"
+  shell: |
+    out="$(exportfs -s)"; echo "$out"
+    for p in {{ nfs_server_exports | map(attribute='path') | map('quote') | join(' ') }}; do
+      echo "$out" | grep -qE "^${p}[[:space:]]" || { echo "未生效: $p"; exit 1; }
+    done
   register: _nfs_check
   changed_when: false
-  failed_when: _nfs_check.rc != 0
 
 - name: "[nfs-server] 结果"
   debug:
-    msg:
-      - "{{ _nfs_check.stdout_lines }}"
-      - "客户端验证: mount -t nfs -o nfsvers=4.1 {{ ansible_host }}:{{ nfs_server_export_path }} /mnt"
+    msg: "{{ _nfs_check.stdout_lines + ['客户端验证: mount -t nfs -o nfsvers=4.1 ' ~ (ansible_host | default(inventory_hostname)) ~ ':' ~ nfs_server_exports[0].path ~ ' /mnt'] }}"
