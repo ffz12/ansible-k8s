@@ -26,23 +26,37 @@
   become: yes
   when: not kubelet_conf.stat.exists
 
-- name: "[Add Master] 从 first master 同步证书到当前节点"
-  synchronize:
+# 经控制机中转, 不用 synchronize + delegate_to: 那样 rsync 在首 master 上跑、由它 SSH 推到新 master,
+# 要求 master 之间也有 root 免密(装机只配了控制机 -> 节点), 否则 Permission denied (publickey,password)。
+- name: "[Add Master] 从 first master 读取 CA / SA 证书"
+  slurp:
     src: "{{ item }}"
-    dest: "{{ item }}"
-    perms: yes
-    owner: yes
-    group: yes
-    rsync_opts:
-      - "--chmod=600"
   delegate_to: "{{ groups['k8s_master'][0] }}"
-  loop:
-    - /etc/kubernetes/pki/ca.crt
-    - /etc/kubernetes/pki/ca.key
-    - /etc/kubernetes/pki/sa.key
-    - /etc/kubernetes/pki/sa.pub
-    - /etc/kubernetes/pki/front-proxy-ca.crt
-    - /etc/kubernetes/pki/front-proxy-ca.key
+  loop: "{{ _kam_pki_files }}"
+  vars:
+    _kam_pki_files:
+      - /etc/kubernetes/pki/ca.crt
+      - /etc/kubernetes/pki/ca.key
+      - /etc/kubernetes/pki/sa.key
+      - /etc/kubernetes/pki/sa.pub
+      - /etc/kubernetes/pki/front-proxy-ca.crt
+      - /etc/kubernetes/pki/front-proxy-ca.key
+  register: _kam_pki
+  no_log: true
+  when: not kubelet_conf.stat.exists
+
+- name: "[Add Master] 写入当前节点"
+  copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ item.source }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ _kam_pki.results }}"
+  loop_control:
+    label: "{{ item.source | default(item.item) }}"
+  no_log: true
+  become: yes
   when: not kubelet_conf.stat.exists
 
 # Step 5: 获取 join 命令（从 first master），并设为全局变量
