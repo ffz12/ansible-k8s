@@ -32,10 +32,9 @@
     - not etcd_installed.stat.exists
     - _real_arch.stdout not in ["x86_64", "aarch64", "arm64"]
 
-# 离线: 版本以【实际下到的物料】为准, 不依赖手写表。
-# 下载脚本用 `kubeadm config images list` 校准 etcd 版本(k8s 1.34.3 -> 3.6.5), 按 v<版本>/ 建目录;
-# 手维护 k8s_compat 表迟早与 kubeadm 实际给的值不一致(如表里 3.6.4 而实际下的是 3.6.5),
-# 故这里直接扫 offline/artifacts/etcd/ 取实际存在的版本, 一处都不用手写。
+# 离线选版本: 优先与 etcd_version(按 k8s 版本派生)完全一致的目录; 没有则取同一 major.minor 里
+# 补丁号最高的(k8s_compat 表与 kubeadm 实际给的补丁号偶尔不一致); 同 minor 也没有就报错。
+# 原先是"目录里取最新", 控制机下过多个版本时 1.28 集群会装上 1.35 用的 3.6.6。
 - name: (离线)发现实际下载到的 etcd 版本目录
   find:
     paths: "{{ playbook_dir }}/../offline/artifacts/etcd"
@@ -48,9 +47,48 @@
     - not etcd_installed.stat.exists
     - is_offline | default(false) | bool
 
-- name: (离线)按物料目录确定 etcd 版本(多个版本取最新; 与 env.yaml 手写值解耦)
+- name: (离线)按 etcd_version 选物料目录
   set_fact:
-    etcd_version: "{{ (_etcd_dirs.files | map(attribute='path') | map('basename') | map('regex_replace', '^v', '') | list | sort(reverse=true))[0] }}"
+    _etcd_pick: >-
+      {%- set want = etcd_version | string -%}
+      {%- set minor = want.split('.')[:2] | join('.') -%}
+      {%- set ns = namespace(best='') -%}
+      {%- for v in _etcd_avail if v.split('.')[:2] | join('.') == minor -%}
+      {%- if ns.best == '' or v is version(ns.best, '>') -%}{%- set ns.best = v -%}{%- endif -%}
+      {%- endfor -%}
+      {{ want if want in _etcd_avail else ns.best }}
+    _etcd_avail_list: "{{ _etcd_avail }}"
+  vars:
+    _etcd_avail: "{{ _etcd_dirs.files | map(attribute='path') | map('basename') | map('regex_replace', '^v', '') | list }}"
+  when:
+    - not etcd_installed.stat.exists
+    - is_offline | default(false) | bool
+    - _etcd_dirs.files | default([]) | length > 0
+
+- name: (离线)物料里没有该版本线则报错
+  fail:
+    msg: >-
+      k8s {{ k8s_version }} 需要 etcd {{ etcd_version }}, offline/artifacts/etcd/ 里只有
+      {{ _etcd_avail_list | join(', ') }}, 没有同一版本线({{ (etcd_version | string).split('.')[:2] | join('.') }}.x)的物料。
+      先在联网机按当前 env.yaml 跑 bash scripts/prefetch-all.sh k8s 下载。
+  when:
+    - not etcd_installed.stat.exists
+    - is_offline | default(false) | bool
+    - _etcd_dirs.files | default([]) | length > 0
+    - (_etcd_pick | trim) == ''
+
+- name: (离线)⚠ 没有完全一致的版本, 改用同版本线最新补丁
+  debug:
+    msg: "etcd_version={{ etcd_version }} 的物料不存在, 改用同版本线的 {{ _etcd_pick | trim }}"
+  when:
+    - not etcd_installed.stat.exists
+    - is_offline | default(false) | bool
+    - _etcd_dirs.files | default([]) | length > 0
+    - (_etcd_pick | trim) != (etcd_version | string)
+
+- name: (离线)确定 etcd 版本
+  set_fact:
+    etcd_version: "{{ _etcd_pick | trim }}"
   when:
     - not etcd_installed.stat.exists
     - is_offline | default(false) | bool
