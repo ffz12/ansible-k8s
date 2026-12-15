@@ -986,10 +986,7 @@ RUN printf '%s\n' \
       '    StrictHostKeyChecking no' \
       '    Port 3217' \
       > /etc/ssh/ssh_config.d/10-custom.conf \
- && printf '%s\n' \
-      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGquZWi6u4H/tWqtOBFb73p/34ZwuGOeyAz8KdteExqB jay.zhang@win-verse.ai' \
-      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIANyRwFle+JmdF+dOGepKeMxlEsIDkIVnwhsp1vw2Ib/ qiudi.dong@winverse' \
-      > /etc/ssh/extra_keys \
+ && touch /etc/ssh/extra_keys \
  && chmod 644 /etc/ssh/extra_keys \
  && ssh-keygen -A
 
@@ -1020,7 +1017,9 @@ docker push <registry>/train-base:cuda12.8.2-ubuntu24.04
 说明：
 
 - **SSH 端口 3217**：服务端（`sshd_config.d`）和客户端（`ssh_config.d`）都设成 3217，容器之间 `ssh <主机>` 不用再带 `-p`。用 hostNetwork 时避开宿主机自己的 22 端口。
-- **公钥**：`/etc/ssh/extra_keys` 里打进了两把公钥，对所有用户生效（`AuthorizedKeysFile` 是全局配置）。增删人员要改 Dockerfile 重新构建；不想重建就运行时挂载覆盖这个文件（权限 644、属主 root）。
+- **公钥**：镜像里只建了空文件 `/etc/ssh/extra_keys`，不打进任何人的公钥。用的时候自己放进去，一行一把，对所有用户生效（`AuthorizedKeysFile` 是全局配置）：
+  - 临时：进容器 `echo 'ssh-ed25519 AAAA... 名字' >> /etc/ssh/extra_keys`，不用重启 sshd，下次登录就生效，容器重建后丢失。
+  - 长期：用 ConfigMap / Secret 或 `docker run -v` 挂到 `/etc/ssh/extra_keys`（权限 644、属主 root，否则 sshd 的 StrictModes 会拒绝读取）。
 - **主机密钥**：构建时 `ssh-keygen -A` 已生成，启动脚本里的 `ssh-keygen -A` 只补缺失的，所以同一个镜像起的所有容器主机密钥相同。配合 `StrictHostKeyChecking no` 不会因为指纹变化卡住，但只适合内网训练环境。
 - **启动方式**：`ENTRYPOINT` 先拉起 sshd 再 `exec` 传入的命令，所以 Pod / docker run 里覆盖 `command` 会连 sshd 一起跳过，只能覆盖 `args`（对应 CMD）。
 - `sshd -t` 先校验配置，配置写错容器直接退出，不会出现「容器在跑、SSH 连不上」。
