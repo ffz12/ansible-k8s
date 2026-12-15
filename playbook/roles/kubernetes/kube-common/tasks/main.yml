@@ -101,6 +101,20 @@
   include_tasks: "{{ playbook_dir }}/tasks/nm-unmanage-cni.yml"
   tags: [config, k8s, nm]
 
+# --node-ip 不在本机网卡上时 kubelet 照常起、节点也 Ready, 但地址一个都不上报,
+# 直到 kubectl exec/logs 报 "no preferred addresses found; known addresses: []" 才暴露。
+- name: 预检 —— kube_node_ip 必须是本机网卡上的地址
+  assert:
+    that: _kni in (ansible_all_ipv4_addresses | default([]) + ansible_all_ipv6_addresses | default([]))
+    fail_msg: >-
+      {{ inventory_hostname }} 的 kube_node_ip={{ _kni }} 不在本机网卡上
+      (本机 IPv4: {{ ansible_all_ipv4_addresses | default([]) | join(', ') }})。
+      检查 inventory 这一行的 kube_node_ip / ansible_host。
+  vars:
+    _kni: "{{ kube_node_ip | default('', true) | trim }}"
+  when: (kube_node_ip | default('', true) | trim | length) > 0
+  tags: [config, k8s]
+
 - name: 部署 kubelet 配置
   import_tasks: deploy-config.yml
   tags: [config, k8s]
