@@ -10,6 +10,7 @@
 
 - [监控与插件](#监控与插件)（GPU device-plugin / Prometheus / registry 代理 / network-operator）
 - [MPI Job](#mpi-job)
+- [训练镜像（sshd 3217）](#训练镜像sshd-3217)
 - [k8s 原生调度器支持 binpack](#k8s-原生调度器支持-binpack)
 - [Volcano 设置调度策略 binpack](#volcano-设置调度策略-binpack)
 - [Volcano](#volcano)
@@ -961,6 +962,69 @@ sh 5.sh
    578027520     144506880     float     sum      -1  2650.14  218.11  408.96       0  2659.17  217.37  407.57       0
 
 ```
+## 训练镜像（sshd 3217）
+
+多机训练用的基础镜像：CUDA 12.8.2 devel（Ubuntu 24.04）加 sshd。容器启动时在后台拉起 sshd（端口 3217），前台进程默认是 `sleep infinity`，节点之间通过 SSH 拉起训练进程（pdsh / mpirun）。
+
+```dockerfile
+FROM swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/nvidia/cuda:12.8.2-devel-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    openssh-server openssh-client net-tools vim  procps ca-certificates  pciutils  iproute2 pdsh vim wget htop git  language-pack-zh-hans openssh-server sudo \
+ && rm -rf /var/lib/apt/lists/*
+
+# sshd：监听 3217，并额外读取 /etc/ssh/extra_keys 中的公钥
+RUN printf '%s\n' \
+      'Port 3217' \
+      'AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/extra_keys' \
+      > /etc/ssh/sshd_config.d/10-custom.conf \
+ && printf '%s\n' \
+      'Host *' \
+      '    StrictHostKeyChecking no' \
+      '    Port 3217' \
+      > /etc/ssh/ssh_config.d/10-custom.conf \
+ && printf '%s\n' \
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGquZWi6u4H/tWqtOBFb73p/34ZwuGOeyAz8KdteExqB jay.zhang@win-verse.ai' \
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIANyRwFle+JmdF+dOGepKeMxlEsIDkIVnwhsp1vw2Ib/ qiudi.dong@winverse' \
+      > /etc/ssh/extra_keys \
+ && chmod 644 /etc/ssh/extra_keys \
+ && ssh-keygen -A
+
+RUN printf '%s\n' \
+      '#!/bin/bash' \
+      'set -e' \
+      'ssh-keygen -A' \
+      'mkdir -p /run/sshd' \
+      '/usr/sbin/sshd -t' \
+      '/usr/sbin/sshd' \
+      'exec "$@"' \
+      > /usr/local/bin/start-sshd.sh \
+ && chmod 755 /usr/local/bin/start-sshd.sh
+
+EXPOSE 3217
+
+ENTRYPOINT ["/usr/local/bin/start-sshd.sh"]
+CMD ["sleep", "infinity"]
+```
+
+构建与推送：
+
+```bash
+docker build -f dockerfile4 -t <registry>/train-base:cuda12.8.2-ubuntu24.04 .
+docker push <registry>/train-base:cuda12.8.2-ubuntu24.04
+```
+
+说明：
+
+- **SSH 端口 3217**：服务端（`sshd_config.d`）和客户端（`ssh_config.d`）都设成 3217，容器之间 `ssh <主机>` 不用再带 `-p`。用 hostNetwork 时避开宿主机自己的 22 端口。
+- **公钥**：`/etc/ssh/extra_keys` 里打进了两把公钥，对所有用户生效（`AuthorizedKeysFile` 是全局配置）。增删人员要改 Dockerfile 重新构建；不想重建就运行时挂载覆盖这个文件（权限 644、属主 root）。
+- **主机密钥**：构建时 `ssh-keygen -A` 已生成，启动脚本里的 `ssh-keygen -A` 只补缺失的，所以同一个镜像起的所有容器主机密钥相同。配合 `StrictHostKeyChecking no` 不会因为指纹变化卡住，但只适合内网训练环境。
+- **启动方式**：`ENTRYPOINT` 先拉起 sshd 再 `exec` 传入的命令，所以 Pod / docker run 里覆盖 `command` 会连 sshd 一起跳过，只能覆盖 `args`（对应 CMD）。
+- `sshd -t` 先校验配置，配置写错容器直接退出，不会出现「容器在跑、SSH 连不上」。
+
 ## k8s 原生调度器支持 binpack
 在 kube-scheduler 的调度插件 NodeResourcesFit 中存在两种支持资源装箱（bin packing）的策略：MostAllocated 和 RequestedToCapacityRatio
 
