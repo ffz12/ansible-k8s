@@ -26,8 +26,8 @@ _HARBOR_OV="${HARBOR:-}"
 HARBOR="${_HARBOR_OV:-${HARBOR:-2.11.2}}"   # goharbor 组件镜像 tag -> <组件>-v$HARBOR.tar.gz
 COMPOSE="2.32.4"       # 与 docker_arch_map[].compose 保持一致(换版本核对 releases)
 case "$HARBOR" in
-  2.11.2) CACHE=redis-photon;  INSTALLER_DIR=harbor ;;
-  2.15.5) CACHE=valkey-photon; INSTALLER_DIR=harbor-v2.15.5 ;;
+  2.11.2) CACHE=redis-photon;  INSTALLER_DIR=harbor;         CHART=1.15.2 ;;
+  2.15.5) CACHE=valkey-photon; INSTALLER_DIR=harbor-v2.15.5; CHART=1.19.5 ;;
   *) echo "不支持 HARBOR=$HARBOR, 可选 2.11.2 / 2.15.5(与 defaults.yaml 的 harbor_profiles 对齐)"; exit 1 ;;
 esac
 
@@ -127,9 +127,23 @@ for f in $INSTALLER_DIR/install.sh $INSTALLER_DIR/prepare $INSTALLER_DIR/common.
 done
 say "harbor 安装程序目录校验通过(install.sh / prepare / common.sh 均在)"
 
+# ========== 4. harbor-k8s 用的 helm chart(appVersion = $HARBOR) ==========
+# 镜像复用上面那批, 只多一个 chart tgz; 不需要 helm, 直接 curl
+CD="$A/harbor-k8s"; mkdir -p "$CD"; chart="harbor-$CHART.tgz"
+if tar tzf "$CD/$chart" >/dev/null 2>&1; then
+  say "跳过(已存在) $chart"
+else
+  for i in 1 2 3; do
+    say "curl https://helm.goharbor.io/$chart"
+    curl -fSL --retry 3 -o "$CD/$chart" "https://helm.goharbor.io/$chart" && tar tzf "$CD/$chart" >/dev/null 2>&1 && break
+    rm -f "$CD/$chart"; [ "$i" = 3 ] && { echo "  ✗ $chart 多次失败"; exit 1; }; sleep 5
+  done
+fi
+
 echo -e "\n=========================================================="
 echo " Harbor(amd64)离线物料下载完成! 物料在 $D"
 ls -1 "$D"
+echo " harbor-k8s chart: $CD/$chart"
 echo
 echo " 提示: arm64 用 octohelm/harbor 的现成多架构镜像(ghcr.io/octohelm/harbor/<组件>:v2.13.0),复用已做好的 tar。"
 echo " 拷回内网后, 部署时 -e is_offline=true 即可。"

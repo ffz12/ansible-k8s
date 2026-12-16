@@ -106,6 +106,25 @@
   changed_when: false
   when: not (is_offline | default(false) | bool)
 
+- name: "[harbor-k8s] 检查离线 chart"
+  stat:
+    path: "{{ harbor_k8s_src_dir }}/harbor-{{ harbor_k8s_chart_version }}.tgz"
+  delegate_to: localhost
+  become: false
+  register: _hk_chart
+  when: is_offline | default(false) | bool
+
+- name: "[harbor-k8s] 离线 chart 缺失则明确报错"
+  fail:
+    msg: >-
+      控制机上没有 {{ harbor_k8s_src_dir }}/harbor-{{ harbor_k8s_chart_version }}.tgz
+      (harbor_version={{ harbor_version }} 对应 chart {{ harbor_k8s_chart_version }})。
+      联网机跑 bash scripts/prefetch-all.sh harbor, 或直接
+      curl -fL -o {{ harbor_k8s_src_dir }}/harbor-{{ harbor_k8s_chart_version }}.tgz https://helm.goharbor.io/harbor-{{ harbor_k8s_chart_version }}.tgz
+  when:
+    - is_offline | default(false) | bool
+    - not _hk_chart.stat.exists
+
 - name: "[harbor-k8s] 准备 chart(离线, 拷本地 tgz)"
   copy:
     src: "{{ harbor_k8s_src_dir }}/harbor-{{ harbor_k8s_chart_version }}.tgz"
