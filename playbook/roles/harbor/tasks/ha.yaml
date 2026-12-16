@@ -87,7 +87,7 @@
   uri:
     url: https://127.0.0.1/api/v2.0/registries?page_size=100
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
   register: _harbor_registries
@@ -98,7 +98,7 @@
     url: https://127.0.0.1/api/v2.0/registries
     method: POST
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
     body_format: json
@@ -110,7 +110,7 @@
       credential:
         type: basic
         access_key: "{{ harbor_admin_username | default('admin') }}"
-        access_secret: "{{ harbor_admin_password | default('Harbor12345') }}"
+        access_secret: "{{ harbor_admin_password }}"
     status_code: [201]
   no_log: true
   when: _harbor_registries.json | selectattr('name', 'equalto', 'ha-peer-' ~ _harbor_peer_ip) | list | length == 0
@@ -119,7 +119,7 @@
   uri:
     url: https://127.0.0.1/api/v2.0/registries?page_size=100
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
   register: _harbor_registries2
@@ -129,7 +129,7 @@
   uri:
     url: https://127.0.0.1/api/v2.0/replication/policies?page_size=100
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
   register: _harbor_policies
@@ -142,7 +142,7 @@
     url: https://127.0.0.1/api/v2.0/replication/policies
     method: POST
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
     body_format: json
@@ -170,7 +170,7 @@
   uri:
     url: https://127.0.0.1/api/v2.0/replication/policies?page_size=100
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
   register: _harbor_policies2
@@ -184,7 +184,7 @@
   uri:
     url: "https://127.0.0.1/api/v2.0/replication/executions?policy_id={{ _harbor_policy_id }}&page_size=1"
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
   register: _harbor_execs
@@ -195,7 +195,7 @@
     url: https://127.0.0.1/api/v2.0/replication/executions
     method: POST
     user: "{{ harbor_admin_username | default('admin') }}"
-    password: "{{ harbor_admin_password | default('Harbor12345') }}"
+    password: "{{ harbor_admin_password }}"
     force_basic_auth: true
     validate_certs: false
     body_format: json

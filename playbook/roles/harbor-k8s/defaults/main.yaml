@@ -43,7 +43,7 @@ harbor_k8s_resource_policy: keep
 
 # ---- 其它 ----
 # 只在首次安装时生效; 装好之后改这里不会改数据库里的密码, 要在页面上改
-harbor_k8s_admin_password: "{{ harbor_admin_password | default('Harbor12345') }}"
+harbor_k8s_admin_password: "{{ harbor_admin_password }}"
 harbor_k8s_metrics_enabled: true
 harbor_k8s_wait_timeout: 15m
 

@@ -52,10 +52,16 @@
     mode: "0644"
   loop: "{{ _img_archs }}"
 
+- name: "[{{ _img_name }}] 预检 —— env.yaml 里要有 harbor_admin_password"
+  assert:
+    that: (harbor_admin_password | default('') | string | length) > 0
+    fail_msg: "env.yaml 缺 harbor_admin_password(Harbor 当前的管理员密码), 推镜像要用"
+  run_once: true
+
 - name: "[{{ _img_name }}] 登录 Harbor"
   command: docker login {{ harbor_dns }} -u {{ harbor_admin_username | default('admin') }} --password-stdin
   args:
-    stdin: "{{ harbor_admin_password | default('Harbor12345') }}"
+    stdin: "{{ harbor_admin_password }}"
   changed_when: false
   no_log: true
 

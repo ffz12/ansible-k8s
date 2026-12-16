@@ -23,7 +23,7 @@
 - name: 登录harbor
   command: docker login {{ item.dns }} -u {{ harbor_admin_username | default('admin') }} --password-stdin
   args:
-    stdin: "{{ harbor_admin_password | default('Harbor12345') }}"
+    stdin: "{{ harbor_admin_password }}"
   loop: "{{ harbor_instances }}"
   register: _harbor_login
   changed_when: false

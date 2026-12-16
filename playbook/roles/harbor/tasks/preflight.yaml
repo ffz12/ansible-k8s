@@ -3,6 +3,25 @@
 # 双主 = 两台各自独立(各自 DB/存储, 不共享), 互相 push 复制; 不用 VIP,
 #        客户端连 harbor_instances 的 ip(主节点), 故障时手动改 ip 切到另一台。
 
+- name: "[Harbor] 预检 —— 管理员密码 / 数据库密码必须在 env.yaml 里写"
+  assert:
+    that:
+      - (harbor_admin_password | default('') | string | length) > 0
+      - (password | default('') | string | length) > 0
+    fail_msg: >-
+      env.yaml 里缺 harbor_admin_password(Harbor 管理员密码)或 password(Harbor 数据库密码)。
+      这两项不再给默认值, 参考 tmp/env.yaml.example 的 Harbor 一节填写。
+      已装好的 Harbor 要填【当前实际的】管理员密码, 否则推镜像会登录失败。
+  run_once: true
+  delegate_to: localhost
+
+- name: "[Harbor] ⚠ 仍在用公开的默认密码"
+  debug:
+    msg: "⚠ harbor_admin_password / password 还是 Harbor12345 / root123 这类公开默认值, 新装环境建议改掉"
+  when: harbor_admin_password in ['Harbor12345'] or password in ['root123']
+  run_once: true
+  delegate_to: localhost
+
 - name: "[Harbor] 节点 IP(未写 ansible_host 时用组里写的名字/IP)"
   set_fact:
     _harbor_node_ips: "{{ _harbor_node_ips_fixed }}"

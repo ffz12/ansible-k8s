@@ -277,8 +277,8 @@ containerd_orion_default: true    # false = 只注册, 不设为默认
 
 # ================= Harbor 信息 =================
 harbor_admin_username: admin
-harbor_admin_password: Harbor12345      # 建议改
-password: root123                        # harbor 数据库密码,建议改
+# harbor_admin_password(管理员密码)、password(数据库密码)【不给默认值】, 必须写在 env.yaml:
+#   这里写了默认值, env.yaml 漏写时 Harbor 会静默用公开的默认口令装起来。harbor role 装机前会校验。
 # harbor 里存 k8s 镜像的项目名; 不填默认 kubernetes。镜像前缀 registry = <harbor_dns>/<harbor_project>
 #harbor_project: kubernetes
 
@@ -731,7 +731,7 @@ lb_vrrp_preempt_delay: 10
 #   新建集群不要选它, 直接上标准形态。
 
 # ================= apiserver 入口(lbvip 空值统一处理) =================
-vip_prefix: 22                           # VIP 掩码位数(k8s LB 与 Harbor 双主 keepalived 共用), 按业务网卡实际掩码改
+vip_prefix: 22                           # VIP 掩码位数(k8s apiserver LB 用), 按业务网卡实际掩码改
 # ⚠ lbvip 是可选的(单 master 不需要)。历史上四处写法不一致, 空串 lbvip: "" 时:
 #     · `lbvip is defined` 判定为【真】(空串也算已定义) -> kubeadm 渲出 ":8443"、cilium 取 8443
 #     · `default(x)` 不带 true 时空串【不】回退 -> cilium k8sServiceHost 渲成 ""

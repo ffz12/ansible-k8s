@@ -14,7 +14,7 @@
 - name: "[harbor-k8s] 登录装机 Harbor"
   command: docker login {{ harbor_dns }} -u {{ harbor_admin_username | default('admin') }} --password-stdin
   args:
-    stdin: "{{ harbor_admin_password | default('Harbor12345') }}"
+    stdin: "{{ harbor_admin_password }}"
   delegate_to: "{{ groups['harbor'][0] }}"
   changed_when: false
   no_log: true
