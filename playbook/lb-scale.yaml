@@ -1,48 +1,24 @@
 ---
-# 第一步：在 localhost 上解析最终 LB 节点列表（用于 hosts）
-- name: 解析最终 LB 节点列表
+# 新增 LB 节点 / 变更 [k8slb] 成员后, 重新渲染全部 LB 节点的代理 + keepalived 配置。
+#
+# 用法: 在 inventory 的 [k8slb] 加上新节点, 然后执行本 playbook。
+# 原理: 代理后端列表与 keepalived 优先级都按 [k8slb] / [k8s_master] 自动计算,
+#       重跑 lb-ha role 即完成「新节点安装 + 所有节点配置刷新」。
+# 注意: role 内会重启代理和 keepalived, 当前持有 VIP 的节点可能出现秒级 VIP 瞬断。
+
+- name: 校验 LB 节点数量
   hosts: localhost
   gather_facts: no
-  vars:
-    lb_upstream_servers: >-
-      {{
-        (
-          (groups.k8s_master | default([])) +
-          (groups.master_to_add | default([]))
-        )
-        | difference(groups.master_to_delete | default([]))
-        | unique
-      }}
   tasks:
-    - name: 确保至少保留 2 个 LB 节点
+    - name: 至少保留 2 个 LB 节点(高可用前提)
       assert:
-        that: lb_upstream_servers | length >= 2
-        fail_msg: "删除后 LB 节点少于 2 个！当前: {{ lb_upstream_servers }}"
+        that:
+          - (groups['k8slb'] | default([])) | length >= 2
+        fail_msg: "[k8slb] 少于 2 个节点, 无法构成高可用: {{ groups['k8slb'] | default([]) }}"
+        success_msg: "[k8slb] = {{ groups['k8slb'] }}"
       run_once: yes
 
-
-
-## 第三步：清理被删除的节点
-#- name: 清理已删除的 LB 节点
-#  hosts: "{{ groups['master_to_delete'] | default([]) }}"
-#  roles:
-#    - remove/remove-nginx-ha
-
-
-- name: 更新剩余 LB 节点的 Nginx-HA 配置
-  hosts: "{{ lb_upstream_servers }}"
-  vars:
-    # 直接复用同一逻辑，确保完全一致
-    lb_upstream_servers: >-
-      {{
-        (
-          (groups.k8s_master | default([])) +
-          (groups.master_to_add | default([]))
-        )
-        | difference(groups.master_to_delete | default([]))
-        | unique
-      }}
+- name: 安装 / 刷新 LB 配置
+  hosts: k8slb
   roles:
-    - role: nginx-ha
-      tags: config
-
+    - lb-ha

@@ -39,7 +39,7 @@
   tags: [packages]
   # 走本地 yum 源(而非 localinstall *.rpm 整目录全装): tar 里已带 repodata(download_kylin_packages.sh 生成),
   # 只装显式列表 kylin_offline_pkgs; haproxy/keepalived 也在同一 tar 里但不在列表 -> 非 LB 节点只存不装,
-  # LB 节点由 haproxy-ha 从这个本地源按名安装。改列表需同步 download_kylin_packages.sh 的 OFFLINE_PKGS(不含 LB 那两个)。
+  # LB 节点由 lb-ha 从这个本地源按名安装。改列表需同步 download_kylin_packages.sh 的 OFFLINE_PKGS(不含 LB 那两个)。
   block:
     - name: 创建目标服务器离线包存放目录
       file:

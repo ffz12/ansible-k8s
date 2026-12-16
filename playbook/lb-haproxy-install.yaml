@@ -1,3 +1,3 @@
-- hosts: k8slb
-  roles:
-  - haproxy-ha 
+---
+# 旧入口, 保留兼容: 已合并为 lb-install.yaml(代理按 env.yaml 的 lb_proxy 选, 默认 haproxy)。
+- import_playbook: lb-install.yaml

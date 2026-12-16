@@ -20,7 +20,7 @@
       集群能建起来、额外 master 也能 join(controlPlaneEndpoint 无条件写, 无 VIP 时取
       「首 master:{{ apiserver_port }}」), 但【入口是单点】: 首 master 挂了其余 master 就联系不上,
       不是真 HA。
-      要真 HA: env.yaml 配 lbvip 并跑 LB(playbook/lb-haproxy-install.yaml);
+      要真 HA: env.yaml 配 lbvip 并跑 LB(playbook/lb-install.yaml);
       无 VIP 能力但想先建起来: lbvip 填首 master 的 IP, 并把 apiserver_lb_port 一并设为
       {{ apiserver_port }}(否则入口端口跳到 {{ apiserver_lb_port }}, 那里没人听), 以后 VIP 顶上来即真 HA;
       明知单点仍要继续: -e allow_multi_master_without_lb=true。

@@ -1,0 +1,6 @@
+---
+# 从所有 LB 节点整体卸载 keepalived + 代理(按 lb_proxy 卸对应的 haproxy / nginx)。
+- name: 卸载 LB 高可用入口
+  hosts: k8slb
+  roles:
+    - remove/remove-lb-ha

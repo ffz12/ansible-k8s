@@ -49,7 +49,7 @@ backend k8s-api-backend
 {# 后端必须是【apiserver 所在的 master】, 不是 LB 机器自己。
    原来遍历 groups['k8slb'] —— 当 LB 与 master 同机(在 master 上跑 haproxy)时碰巧能用,
    但 LB 独立部署时会把后端指向 LB 自己的 apiserver_port, 那里没有 apiserver -> 全连不通。
-   与 nginx-ha 的 lb_upstream_servers 口径对齐: k8s_master + master_to_add - master_to_delete。 #}
+   与 nginx.conf.j2 同一口径: k8s_master + master_to_add - master_to_delete。 #}
 {% set _api_backends = ((groups.k8s_master | default([])) + (groups.master_to_add | default([])))
                        | difference(groups.master_to_delete | default([])) | unique %}
 {% for ip in _api_backends %}

@@ -1,0 +1,54 @@
+---
+# 卸载 apiserver 高可用入口(roles/lb-ha 装的 keepalived + haproxy/nginx, 均为发行版包)。
+# 卸载 = 停服务 + 删本 role 写的配置 + 卸载软件包; systemd unit 与运行用户归包管理器, 不手删。
+# 服务停止后 keepalived 会自动释放 VIP。
+# 按 lb_proxy 只处理对应的代理: master 上的 nginx/haproxy 可能另有他用, 不顺手卸掉。
+
+- name: 本次要卸载的服务
+  set_fact:
+    _rm_proxy: "{{ lb_proxy | default('haproxy') }}"
+    _rm_services: >-
+      {{ ([lb_proxy | default('haproxy')] if (lb_proxy | default('haproxy')) in ['haproxy', 'nginx'] else [])
+         + ['keepalived'] }}
+
+- name: 停止并禁用 {{ _rm_services | join(' / ') }}
+  systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: no
+    daemon_reload: yes
+  loop: "{{ _rm_services }}"
+  ignore_errors: yes
+
+- name: 删除配置文件
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ ['/etc/keepalived/keepalived.conf', '/etc/keepalived/check_entry.sh',
+        '/etc/keepalived/check_haproxy.sh', '/etc/keepalived/check_nginx']
+       + (['/etc/haproxy/haproxy.cfg'] if _rm_proxy == 'haproxy' else [])
+       + (['/etc/nginx/nginx.conf', '/run/nginx.pid'] if _rm_proxy == 'nginx' else []) }}
+
+- name: 卸载软件包(RedHat 系)
+  yum:
+    name: "{{ _rm_services + (['nginx-mod-stream'] if _rm_proxy == 'nginx' else []) }}"
+    state: absent
+  when: ansible_distribution in ['RedHat', 'openEuler', 'CentOS', 'Kylin Linux Advanced Server', 'Kylin']
+  ignore_errors: yes
+
+- name: 卸载软件包(Debian 系)
+  apt:
+    name: "{{ _rm_services + (['libnginx-mod-stream'] if _rm_proxy == 'nginx' else []) }}"
+    state: absent
+    purge: yes
+  when: ansible_distribution in ['Debian', 'Ubuntu']
+  ignore_errors: yes
+
+- name: 重新加载 systemd
+  systemd:
+    daemon_reload: yes
+
+- name: 输出卸载完成信息
+  debug:
+    msg: "✅ LB 卸载完成({{ _rm_services | join(' + ') }}): 服务已停、VIP 已释放、配置与软件包已清理 ({{ inventory_hostname }})"

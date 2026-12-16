@@ -1,6 +1,6 @@
 #!/bin/bash
-# keepalived 健康检查: 本机 apiserver 入口是否可用(由 roles/haproxy-ha 渲染)。
-#   lb_proxy=haproxy          -> 探 {{ apiserver_lb_port }}(haproxy 前端)
+# keepalived 健康检查: 本机 apiserver 入口是否可用(由 roles/lb-ha 渲染)。
+#   lb_proxy=haproxy / nginx  -> 探 {{ apiserver_lb_port }}(代理前端)
 #   lb_proxy=keepalived-only  -> 探 {{ apiserver_port }}(apiserver 自己)
 # 探 127.0.0.1 不探 VIP: 要判断的是本机该不该持 VIP。
 # 用 HTTP 探 /livez 而不是看端口: 服务卡死时端口照样在听。拿到任何 HTTP 状态码都算通过

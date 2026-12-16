@@ -1,6 +1,6 @@
-{# 2026-09-16: 改为发行版包安装后, 路径与运行用户都不再来自 nginx_dir/nginx_logs_dir。
+{# roles/lb-ha, lb_proxy=nginx 时渲染。后端与 haproxy.cfg.j2 同一口径: k8s_master + master_to_add - master_to_delete。
    · user: Debian 系包建的是 www-data, RHEL 系是 nginx —— 写死会报 getpwnam() failed,
-     故取 install-package.yml 探测出的 nginx_run_user。
+     故取 tasks 里探测出的 nginx_run_user。
    · 日志目录固定 /var/log/nginx(包自带, 已建好并配了 logrotate)。
    · ⚠ 必须保留 modules-enabled 的 include: Debian/Ubuntu 的 stream 模块是【动态加载】的
      (libnginx-mod-stream 往 /etc/nginx/modules-enabled/ 放 .conf 做 load_module),
@@ -32,9 +32,11 @@ stream {
 
     upstream k8s-apiserver {
         least_conn;
-        {% for host in lb_upstream_servers %}
+{% set _api_backends = ((groups.k8s_master | default([])) + (groups.master_to_add | default([])))
+                       | difference(groups.master_to_delete | default([])) | unique %}
+{% for host in _api_backends %}
         server {{ hostvars[host].ansible_host | default(host) }}:{{ apiserver_port }} max_fails=3 fail_timeout=30s;
-        {% endfor %}
+{% endfor %}
     }
 
     server {

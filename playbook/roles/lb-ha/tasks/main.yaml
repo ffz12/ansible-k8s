@@ -1,0 +1,310 @@
+# ==================== apiserver 高可用入口: keepalived(VIP) + 可选四层代理 ====================
+# lb_proxy 选代理层(keepalived 部分三种形态共用):
+#   haproxy(默认)    keepalived + haproxy, 听 apiserver_lb_port, 轮询各 master 的 apiserver_port
+#   nginx            keepalived + nginx stream, 同上(端口/后端/健康检查与 haproxy 完全一致)
+#   keepalived-only  只跑 keepalived, VIP 直接落到某台 master 的 apiserver, 无负载均衡
+# ⚠ keepalived-only 必须【真跳过】代理安装: 那种形态 endpoint 是 apiserver_port, 代理也 bind 它会抢端口。
+# 离线: 软件包从 init 配好的本地源按名安装(haproxy/keepalived 在基础离线包里;
+#       nginx 不在, 选 nginx 时要先把 nginx(RPM 系还有 nginx-mod-stream)加进离线包)。
+# 2026-12: 原 haproxy-ha 与 nginx-ha 两个 role 合并为本 role, keepalived 与健康检查统一用 haproxy-ha 那套。
+
+- name: 校验 lb_proxy 取值
+  assert:
+    that: (lb_proxy | default('haproxy')) in ['haproxy', 'nginx', 'keepalived-only']
+    fail_msg: >-
+      lb_proxy 必须是 haproxy / nginx / keepalived-only, 当前={{ lb_proxy | default('haproxy') }}
+    success_msg: "LB 形态: {{ lb_proxy | default('haproxy') }}"
+  run_once: true
+
+- name: 设置本次的代理层与软件包
+  set_fact:
+    _lb_proxy: "{{ lb_proxy | default('haproxy') }}"
+    _lb_has_proxy: "{{ (lb_proxy | default('haproxy')) in ['haproxy', 'nginx'] }}"
+    _lb_pkgs: >-
+      {{ {'haproxy': ['haproxy', 'keepalived'],
+          'nginx': ['nginx', 'keepalived'],
+          'keepalived-only': ['keepalived']}[lb_proxy | default('haproxy')] }}
+
+# nopreempt 走 FAULT 机制(不配 weight), 检查失败即停发 advert。建集群时 apiserver 还不存在,
+# 所以需要"本节点还没 join 过"这个信号来放行, 否则全节点 FAULT -> 无人持 VIP -> 建不出集群。
+# 那个信号是 /etc/kubernetes/kubelet.conf —— 只有 master/worker 才会有它。
+# 独立 LB 节点(不在 k8s_master/k8s_node 里)永远没有, 兜底会【永久放行】让检查形同虚设,
+# 故这种组合直接拦下: 它该用 delay(weight 式, 三台同样降权、相对优先级不变, 冷启动天然可用)。
+- name: 校验 nopreempt 与节点角色的组合
+  assert:
+    that:
+      - (lb_vrrp_preempt_mode | default('nopreempt')) != 'nopreempt'
+        or ('k8s_master' in group_names or 'k8s_node' in group_names)
+    fail_msg: >-
+      本机 {{ inventory_hostname }} 不在 [k8s_master] / [k8s_node] 里(独立 LB 节点),
+      不能用 lb_vrrp_preempt_mode: nopreempt。
+      原因: nopreempt 走 FAULT 机制, 建集群阶段需要靠 /etc/kubernetes/kubelet.conf 是否存在
+      来判断"还没 join、先放行让 VIP 起来"; 独立 LB 节点永远没有那个文件, 兜底会永久放行 ——
+      检查从此形同虚设, apiserver 全挂了 VIP 也不会漂走。
+      改用 lb_vrrp_preempt_mode: delay。它走 weight 降权: 各节点同样降权、相对优先级
+      不变, 冷启动天然可用, 不需要任何兜底。代价只是故障恢复后 VIP 会回切一次。
+    success_msg: >-
+      nopreempt 组合检查通过({{ inventory_hostname }} 在
+      {{ 'k8s_master' if 'k8s_master' in group_names else 'k8s_node' }} 里, 有 kubelet.conf 信号)
+  when: (lb_vrrp_preempt_mode | default('nopreempt')) == 'nopreempt'
+
+# 入口端口: 有代理(haproxy/nginx)探代理前端(apiserver_lb_port), keepalived-only 探 apiserver 自己。
+# ⚠ 必须在这里 set_fact 而【不能】在模板里 {% set %} —— keepalived.conf.j2 与 check_entry.sh
+#   是两个模板, 后者读不到前者的局部变量, 会渲出 PORT="" 让检查恒失败。而恒失败的症状是
+#   静默的: 三台降权一致 -> 相对优先级不变 -> VIP 照样落首台, 看着正常却永远检测不到故障。
+- name: 设置入口健康检查端口
+  set_fact:
+    _lb_entry_port: "{{ apiserver_lb_port if (_lb_has_proxy | bool) else apiserver_port }}"
+
+- name: (离线) 计算 LB 本地源 os/arch 标签
+  set_fact:
+    _lb_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'x86_64' }}"
+    _lb_os: >-
+      {{ 'kylin' if ansible_distribution in ['Kylin Linux Advanced Server', 'Kylin']
+         else 'openEuler' + ansible_distribution_major_version if ansible_distribution == 'openEuler'
+         else 'ubuntu' + ansible_distribution_major_version if ansible_distribution in ['Ubuntu', 'Debian']
+         else 'unsupported' }}
+  when: is_offline | bool
+
+- name: (离线) 校验发行版是否受支持
+  assert:
+    that: _lb_os != 'unsupported'
+    fail_msg: "lb-ha 离线暂不支持: {{ ansible_distribution }} {{ ansible_distribution_version }}; 该发行版无离线 builder(仅 kylin/openEuler/ubuntu)"
+  when: is_offline | bool
+
+- name: (离线-RPM) 幂等重写本地 yum 源(指向 init 解压的基础包目录)
+  copy:
+    dest: /etc/yum.repos.d/local-offline.repo
+    content: |
+      [local-offline]
+      name=Local Offline Repo
+      baseurl=file:///opt/{{ 'kylin-pkgs' if ansible_distribution in ['Kylin Linux Advanced Server', 'Kylin'] else 'openEuler-pkgs' }}
+      enabled=1
+      gpgcheck=0
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - is_offline | bool
+    - ansible_distribution in ['RedHat', 'openEuler', 'CentOS', 'Kylin Linux Advanced Server', 'Kylin']
+
+- name: (离线-RPM) 从本地源安装 {{ _lb_pkgs | join('+') }}
+  shell: >-
+    yum install -y --disablerepo="*" --enablerepo="local-offline" {{ _lb_pkgs | join(' ') }}
+  when:
+    - is_offline | bool
+    - ansible_distribution in ['RedHat', 'openEuler', 'CentOS', 'Kylin Linux Advanced Server', 'Kylin']
+
+- name: (离线-DEB) 只用本地源安装 {{ _lb_pkgs | join('+') }}(源由 init 追加到 sources.list.d/offline-local.list)
+  shell: |
+    set -e
+    O="-o Dir::Etc::sourcelist=sources.list.d/offline-local.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0"
+    apt-get $O update
+    DEBIAN_FRONTEND=noninteractive apt-get $O -y --allow-unauthenticated install {{ _lb_pkgs | join(' ') }}
+  args:
+    executable: /bin/bash
+  register: _lb_offline_pkgs
+  changed_when: "' 0 newly installed' not in _lb_offline_pkgs.stdout"
+  when:
+    - is_offline | bool
+    - ansible_distribution in ['Debian', 'Ubuntu']
+
+- name: (在线) yum 安装 {{ _lb_pkgs | join('/') }}
+  yum:
+    name: "{{ _lb_pkgs }}"
+    state: present
+  when:
+    - not is_offline | bool
+    - ansible_distribution in ['RedHat', 'openEuler', 'CentOS', 'Kylin Linux Advanced Server', 'Kylin']
+
+- name: (在线) apt 安装 {{ _lb_pkgs | join('/') }}
+  apt:
+    name: "{{ _lb_pkgs }}"
+    state: present
+    update_cache: yes
+    allow_unauthenticated: true
+  when:
+    - not is_offline | bool
+    - ansible_distribution in ['Debian', 'Ubuntu']
+
+# ==================== nginx 专属: stream 模块 + 运行用户 ====================
+- name: nginx stream 模块与运行用户
+  when: _lb_proxy == 'nginx'
+  block:
+    # nginx.conf 用 stream {} 做 TCP 转发。RHEL/openEuler/麒麟把它拆在 nginx-mod-stream 子包;
+    # Debian/Ubuntu 多数构建已静态编入(libnginx-mod-stream 未必存在)。装不上不判死, 由下面的探测定生死。
+    - name: (RPM) 尝试安装 nginx-mod-stream(不存在则跳过)
+      shell: >-
+        {% if is_offline | bool %}
+        yum install -y --disablerepo="*" --enablerepo="local-offline" nginx-mod-stream
+        {% else %}
+        yum install -y nginx-mod-stream
+        {% endif %}
+      failed_when: false
+      when: ansible_distribution in ['RedHat', 'openEuler', 'CentOS', 'Kylin Linux Advanced Server', 'Kylin']
+
+    - name: (DEB) 尝试安装 libnginx-mod-stream(多数构建已静态编入, 不存在则跳过)
+      apt:
+        name: libnginx-mod-stream
+        state: present
+        update_cache: no
+        allow_unauthenticated: true
+      failed_when: false
+      when: ansible_distribution in ['Debian', 'Ubuntu']
+
+    - name: 检测 nginx 是否支持 stream 模块
+      shell: |
+        nginx -V 2>&1 | grep -q -- '--with-stream' && { echo STREAM_BUILTIN; exit 0; }
+        for d in /usr/lib/nginx/modules /usr/lib64/nginx/modules /usr/share/nginx/modules; do
+          [ -f "$d/ngx_stream_module.so" ] && { echo STREAM_MODULE; exit 0; }
+        done
+        echo STREAM_MISSING
+      args:
+        executable: /bin/bash
+      register: _nginx_stream
+      changed_when: false
+
+    - name: 校验 stream 模块可用
+      assert:
+        that: "'STREAM_MISSING' not in _nginx_stream.stdout"
+        fail_msg: >-
+          本机 nginx 不支持 stream 模块, nginx.conf 起不来(unknown directive "stream")。
+          RHEL/openEuler/麒麟要 nginx-mod-stream 子包(离线源里一并备好); 或改用 lb_proxy: haproxy(无此依赖)。
+          探测结果: {{ _nginx_stream.stdout | default('(未取到)') | trim }}
+
+    # Debian 系包的运行用户是 www-data, RHEL 系是 nginx, nginx.conf 的 user 要对上
+    - name: 探测 nginx 运行用户
+      shell: |
+        for u in nginx www-data; do id -u "$u" >/dev/null 2>&1 && { echo "$u"; exit 0; }; done
+        echo nginx
+      args:
+        executable: /bin/bash
+      register: _nginx_user
+      changed_when: false
+
+    - name: 设置 nginx 运行用户变量
+      set_fact:
+        nginx_run_user: "{{ _nginx_user.stdout | trim }}"
+
+# ==================== keepalived(三种形态共用) ====================
+- name: 自动探测 VIP 所在网卡(用 ansible_host,兼容主机名/裸IP;host_ip 若设则优先)
+  shell: "ip a | grep '{{ host_ip | default(ansible_host | default(inventory_hostname)) }}/' | awk '{print $NF}'"
+  register: LB_IF_TMP
+  changed_when: false
+
+- name: 查看 VIP 网卡
+  debug:
+    msg: "{{ LB_IF_TMP.stdout }} "
+
+- name: 拷贝keepalived配置文件
+  template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+
+# 健康检查脚本: 探本机入口端口的 /livez。端口随 lb_proxy 变(代理前端 8443 / apiserver 6443),
+# 由 _lb_entry_port 决定 —— 与 keepalived.conf.j2 里 vrrp_script 的口径一致。
+- name: 部署入口健康检查脚本
+  template:
+    src: check_entry.sh
+    dest: /etc/keepalived/check_entry.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# 已废弃的旧检查脚本(只看进程名), 清掉避免留下误导
+- name: 清理已废弃的健康检查脚本
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/keepalived/check_haproxy.sh
+    - /etc/keepalived/check_nginx
+
+# ==================== 代理层配置 ====================
+- name: copy haproxy.cfg
+  template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: haproxy
+    group: haproxy
+  when: _lb_proxy == 'haproxy'
+
+# haproxy.cfg 里 stats socket 在 /run/haproxy/admin.sock; /run 是 tmpfs, 重启即空。
+# 该目录不存在时 haproxy 直接退出: [ALERT] Starting frontend GLOBAL: cannot bind UNIX socket
+# (麒麟等发行版的 rpm 未随包带 tmpfiles 配置)。写 tmpfiles.d 保证每次开机自动重建。
+- name: 确保 /run/haproxy 运行目录存在(tmpfiles.d, 重启后自动重建)
+  copy:
+    dest: /etc/tmpfiles.d/haproxy.conf
+    content: |
+      d /run/haproxy 0755 haproxy haproxy -
+    owner: root
+    group: root
+    mode: '0644'
+  when: _lb_proxy == 'haproxy'
+
+- name: 本次立即创建 /run/haproxy(不等下次开机)
+  file:
+    path: /run/haproxy
+    state: directory
+    owner: haproxy
+    group: haproxy
+    mode: '0755'
+  when: _lb_proxy == 'haproxy'
+
+# chroot 目录缺失同样会让 haproxy 起不来(一般随 rpm 建好, 这里兜底保证幂等)
+- name: 确保 chroot 目录 /var/lib/haproxy 存在
+  file:
+    path: /var/lib/haproxy
+    state: directory
+    owner: haproxy
+    group: haproxy
+    mode: '0755'
+  when: _lb_proxy == 'haproxy'
+
+- name: 渲染 nginx.conf
+  template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: _lb_proxy == 'nginx'
+
+- name: 校验 nginx 配置
+  command: nginx -t
+  changed_when: false
+  when: _lb_proxy == 'nginx'
+
+# ==================== 启动 / 状态 ====================
+- name: daemon-reload
+  systemd:
+    daemon_reload: yes
+
+- name: 设置服务开机自启动
+  service:
+    name: "{{ item }}"
+    state: restarted
+    enabled: true
+  ignore_errors: true
+  loop: "{{ ([_lb_proxy] if (_lb_has_proxy | bool) else []) + ['keepalived'] }}"
+
+- name: 检查服务状态
+  shell: "systemctl status {{ item }} | grep 'Active:'"
+  register: _lb_status
+  changed_when: false
+  failed_when: false
+  loop: "{{ ([_lb_proxy] if (_lb_has_proxy | bool) else []) + ['keepalived'] }}"
+
+- name: 输出服务状态
+  debug:
+    msg: "{{ _lb_status.results | map(attribute='item') | zip(_lb_status.results | map(attribute='stdout')) | map('join', ': ') | list }}"
+
+# keepalived-only 时给出明确提示: 没有代理意味着没有负载均衡, 且 endpoint 端口是 apiserver_port。
+- name: (keepalived-only) 形态说明
+  debug:
+    msg: >-
+      lb_proxy=keepalived-only: 只装了 keepalived, 未装代理。
+      VIP {{ lbvip | default('(未设)', true) }} 直接落到持有它的那台 master 的 apiserver
+      ({{ apiserver_port }})—— 有故障转移, 【无负载均衡】(全部请求打到持 VIP 的那一台)。
+      健康检查探本机 127.0.0.1:{{ apiserver_port }}/livez。
+  when: not (_lb_has_proxy | bool)

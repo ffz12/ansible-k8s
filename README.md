@@ -12,7 +12,7 @@
 - **在线/离线双支持**：一个 `is_offline` 开关切换——在线直连公共 mirror，离线全走本地 Harbor + bundled tar。
 - **多 CNI 可插拔**：`kube_network_plugin` 一个变量切 `calico` / `flannel` / `cilium`。
 - **多版本 K8s**：`k8s_version` 单一真源，配套组件自动派生（当前在用 1.28 / 1.34）。
-- **外置二进制 etcd**、apiserver 高可用（haproxy / nginx-ha + keepalived）、控制机→节点 root 免密一键下发。
+- **外置二进制 etcd**、apiserver 高可用（keepalived + haproxy / nginx，`lb_proxy` 选）、控制机→节点 root 免密一键下发。
 - **Ansible 2.8.8 兼容**（Kylin V10 SP3）：全短模块名，按 `ansible_distribution` 判族。
 
 ## 文档导航

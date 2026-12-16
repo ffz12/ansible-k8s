@@ -1,0 +1,8 @@
+---
+# 部署 apiserver 高可用入口(keepalived VIP + 代理), 装在 inventory 的 [k8slb] 组。
+# 代理由 env.yaml 的 lb_proxy 选: haproxy(默认) / nginx / keepalived-only。
+# 顺序: 先跑本 playbook 让 VIP 起来, 再 k8s-install.yaml(init 之后全靠 VIP 访问 apiserver)。
+- name: 部署 LB 高可用入口
+  hosts: k8slb
+  roles:
+    - lb-ha
