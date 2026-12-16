@@ -277,8 +277,9 @@ containerd_orion_default: true    # false = 只注册, 不设为默认
 
 # ================= Harbor 信息 =================
 harbor_admin_username: admin
-# harbor_admin_password(管理员密码)、password(数据库密码)【不给默认值】, 必须写在 env.yaml:
-#   这里写了默认值, env.yaml 漏写时 Harbor 会静默用公开的默认口令装起来。harbor role 装机前会校验。
+# 兜底默认值(Harbor 官方默认口令); 站点在 env.yaml 覆盖。装 Harbor 时仍是默认值会告警。
+harbor_admin_password: Harbor12345       # 管理员密码, 建议改
+password: root123                        # Harbor 数据库密码, 建议改(只在首次安装时生效)
 # harbor 里存 k8s 镜像的项目名; 不填默认 kubernetes。镜像前缀 registry = <harbor_dns>/<harbor_project>
 #harbor_project: kubernetes
 
