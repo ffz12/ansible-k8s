@@ -295,6 +295,10 @@ harbor_profile: "{{ harbor_profiles[harbor_version] }}"
 harbor_k8s_chart_version: "{{ harbor_profile.chart }}"
 harbor_k8s_image_tag: "v{{ harbor_version }}"
 
+# ############################################################################
+# ## 集群插件(监控 / 存储; harbor-k8s 的版本在上面 Harbor 一节)
+# ############################################################################
+
 # ================= dcgm-exporter(monitor role) =================
 # tag 格式 <DCGM 库版本>-<exporter 版本>[-系统]。DCGM 库版本要认得节点驱动, 否则 PROF 指标全空:
 #   H100 + 驱动 590.48.01 实测 4.5.2 全空、4.6.1 出数。只往新版本换。
