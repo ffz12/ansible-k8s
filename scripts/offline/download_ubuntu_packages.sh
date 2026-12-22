@@ -5,7 +5,7 @@
 #     不会重复(公共依赖去重),LB 包与基础包合成一个 tar; init 只装显式列表(debian_offline_pkgs),
 #     不含 haproxy/keepalived, 故非 LB 节点只存不装; lb-ha 在 LB 节点从同一本地源按名安装。
 #     改这里的包名需同步 playbook/roles/init/tasks/debian.yaml 的 debian_offline_pkgs(不含 LB 那两个)。
-OFFLINE_PKGS="socat ebtables ipset iotop sysstat ipvsadm conntrack net-tools nfs-common nfs-kernel-server libseccomp2 netcat-openbsd ca-certificates bash-completion apt-transport-https software-properties-common gcc make bzip2 unzip freeipa-client chrony rsync sshpass vim haproxy keepalived"
+OFFLINE_PKGS="socat ebtables ipset iotop sysstat ipvsadm conntrack net-tools nfs-common nfs-kernel-server libseccomp2 netcat-openbsd ca-certificates bash-completion apt-transport-https software-properties-common gcc make bzip2 unzip freeipa-client chrony rsync sshpass vim vim-tiny haproxy keepalived"
 
 source "$(dirname "${BASH_SOURCE[0]}")/ubuntu-offline-common.sh" || exit 1
 # 体积兜底: 基础依赖 tar 正常几十~上百 MB, 小于此值(默认 1MB)判打包异常; 特殊场景可 MIN_TAR_BYTES= 调
@@ -56,6 +56,7 @@ download_ubuntu_pkg() {
             for pkg in $OFFLINE_PKGS libncurses6 libncursesw6 libtinfo6; do
                 grep -qxF \"Package: \$pkg\" Packages || { echo 缺少软件包: \$pkg; exit 1; }
             done
+            test \"\$(dpkg-deb -f vim-tiny_*.deb Version)\" = \"\$(dpkg-deb -f vim-common_*.deb Version)\"
             test \"\$(dpkg-deb -f libncurses6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
             test \"\$(dpkg-deb -f libncursesw6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
         "

@@ -368,25 +368,48 @@
 - name: 安装必要软件包(在线走 apt 模块; 离线只读本地源)
   tags: [packages]
   block:
-    - name: 【在线】更新缓存并批量安装
+    # chrony 与 systemd-timesyncd 互斥。仅在本次事务确实安装 chrony 时允许替换。
+    - name: 单独安装 chrony，拒绝移除其他软件包
+      shell: |
+        set -euo pipefail
+        export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+        opts=(-o APT::Get::allow-downgrades=false)
+        if [[ {{ is_offline | bool | ternary('yes', 'no') }} == yes ]]; then
+          opts+=(-o Dir::Etc::sourcelist=sources.list.d/offline-local.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+        fi
+        apt-get "${opts[@]}" update
+        plan=$(apt-get "${opts[@]}" -s --no-upgrade install chrony)
+        printf '%s\n' "$plan"
+        removals=$(awk '$1=="Remv" || $1=="Purg" {print $2}' <<< "$plan")
+        if [[ -z "$removals" ]]; then
+          opts+=(--no-remove)
+        elif [[ "$removals" != systemd-timesyncd ]] || ! grep -q '^Inst chrony ' <<< "$plan"; then
+          echo "拒绝删除: $removals" >&2
+          exit 1
+        fi
+        apt-get "${opts[@]}" -y --no-upgrade install chrony
+      args:
+        executable: /bin/bash
+      register: _chrony_install
+      changed_when: "_chrony_install.rc == 0 and 'Inst chrony ' in (_chrony_install.stdout | default(''))"
+
+    - name: 【在线】批量安装其余软件包
       apt:
         name: "{{ debian_online_pkgs }}"
         fail_on_autoremove: yes
         state: present
-        update_cache: yes
       when: not is_offline | bool
 
     # 不用 apt 模块: 它刷新缓存时任何一个源连不上都会整体报错, 而离线机器上原有在线源是连不上的
-    - name: 【离线】只用本地源刷新并批量安装(不碰原有在线源)
+    - name: 【离线】只用本地源批量安装其余软件包(不碰原有在线源)
       shell: |
         set -e
         O="-o Dir::Etc::sourcelist=sources.list.d/offline-local.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0"
-        apt-get $O update
-        DEBIAN_FRONTEND=noninteractive apt-get $O -y --no-remove -o APT::Get::allow-downgrades=false install {{ debian_offline_pkgs | join(' ') }}
+        LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get $O -y --no-upgrade --no-remove -o APT::Get::allow-downgrades=false install {{ debian_offline_pkgs | join(' ') }}
       args:
         executable: /bin/bash
       register: _offline_pkgs
-      changed_when: "' 0 newly installed' not in (_offline_pkgs.stdout | default(''))"
+      changed_when: "_offline_pkgs.rc == 0 and '0 upgraded, 0 newly installed' not in (_offline_pkgs.stdout | default(''))"
       when: is_offline | bool
   vars:
     # 纯在线环境安装的包清单
@@ -406,7 +429,6 @@
       - software-properties-common
       - bzip2
       - unzip
-      - chrony
       - rsync          # kube-add-master 的证书分发用 synchronize(底层 rsync), 缺了加 master 会失败
       - sshpass        # synchronize 走密码认证时无条件调 sshpass, 缺了同样加 master 会失败(2026-09 现网踩过)
       - vim
@@ -427,7 +449,6 @@
       - ca-certificates
       - bzip2
       - unzip
-      - chrony
       - rsync          # kube-add-master 的证书分发用 synchronize(底层 rsync), 缺了加 master 会失败
       - sshpass        # synchronize 走密码认证时无条件调 sshpass, 缺了同样加 master 会失败(2026-09 现网踩过)
       - vim
