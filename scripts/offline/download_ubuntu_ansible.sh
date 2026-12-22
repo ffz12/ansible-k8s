@@ -7,15 +7,7 @@ OFFLINE_PKGS="ansible"
 # 最终存放最新版 Ansible TAR 包的根目录（按脚本所在目录定位, 不依赖 CWD）
 BASE_OUT_DIR="$(cd "$(dirname "$0")/../../offline" && pwd)/ansible-pkg-install"
 
-# 架构选择(默认双架构; 单架构指定一个即可)。arch:tag_name 成对: amd64->x86_64, arm64->arm64
-case "${1:-all}" in
-  amd64) ARCH_PAIRS="amd64:x86_64" ;;
-  arm64) ARCH_PAIRS="arm64:arm64" ;;
-  all)   ARCH_PAIRS="amd64:x86_64 arm64:arm64" ;;
-  *) echo "用法: bash $0 [amd64|arm64|all]  (默认 all)"; exit 1 ;;
-esac
-# ============================================
-
+source "$(dirname "${BASH_SOURCE[0]}")/ubuntu-offline-common.sh" || exit 1
 # 封装 Ubuntu 下载最新 Ansible 与打包核心函数
 download_ubuntu_ansible() {
     local ubuntu_version=$1  # 目标系统版本：22.04 或 24.04
@@ -40,10 +32,12 @@ download_ubuntu_ansible() {
     mkdir -p "$BASE_OUT_DIR"
 
     # 核心：使用指定 platform 镜像，并在内部注入官方最新 Ansible PPA 源
-    docker run --rm \
+    local img
+    img=$(ubuntu_checked_image "$ubuntu_version" "$arch") || return 1
+    docker run --rm ${DOCKER_DNS:+--dns "$DOCKER_DNS"} \
         --platform "linux/$arch" \
         -v "$tmp_save_dir":/tmp/download \
-        ubuntu:"$ubuntu_version" \
+        "$img" \
         sh -ec "
             export DEBIAN_FRONTEND=noninteractive
             apt-get -o APT::Update::Error-Mode=any update -qq
@@ -72,7 +66,7 @@ download_ubuntu_ansible() {
         "
 
     # 宿主机平铺打包并清理垃圾
-    if [ $? -eq 0 ] && [ -f "$tmp_save_dir/Packages" ]; then
+    if [ $? -eq 0 ] && ubuntu_manifest "$tmp_save_dir"; then
         echo " -> 容器内下载最新版完成，开始在宿主机进行单文件打包..."
         
         # 打包成【带顶层目录】的 tar(解压出 ansible_ubuntuXX_xxx/, 内网 apt/dpkg 直接指向该目录)
