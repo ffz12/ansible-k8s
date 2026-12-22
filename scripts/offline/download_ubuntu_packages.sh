@@ -105,18 +105,24 @@ download_ubuntu_pkg() {
         --platform "linux/$arch" \
         -v "$tmp_save_dir":/tmp/download \
         "$img" \
-        sh -c "
+        sh -ec "
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
+            apt-get -o APT::Update::Error-Mode=any update -qq
             apt-get install -y -qq apt-utils dpkg-dev >/dev/null
 
             cd /tmp/download
             echo ' -> 正在分析依赖并下载包...'
-            apt-get download \$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $OFFLINE_PKGS | grep '^\w' | sort -u) 2>errors.txt
-            apt-get download $OFFLINE_PKGS 2>>errors.txt
-
-            echo ' -> 正在生成 Packages 离线索引...'
+            # 三个 ncurses 库严格绑定版本，不能只下载宽字符库。
+            apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $OFFLINE_PKGS libncurses6 libncursesw6 libtinfo6 > /tmp/deps
+            grep '^[a-z0-9]' /tmp/deps | sort -u > /tmp/packages
+            test -s /tmp/packages
+            apt-get download \$(cat /tmp/packages) 2>errors.txt
             apt-ftparchive packages . > Packages
+            for pkg in $OFFLINE_PKGS libncurses6 libncursesw6 libtinfo6; do
+                grep -qxF \"Package: \$pkg\" Packages || { echo 缺少软件包: \$pkg; exit 1; }
+            done
+            test \"\$(dpkg-deb -f libncurses6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
+            test \"\$(dpkg-deb -f libncursesw6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
         "
 
     local rc=$?

@@ -353,17 +353,15 @@
 
 # ==================== 3. 故障修复与基础依赖包安装 ====================
 
-- name: 【仅在线环境】执行 APT 残留修复与多余包清理
+- name: 【仅在线环境】执行 APT 依赖修复与缓存清理
   tags: [packages]
   block:
     - name: 强制尝试修复损坏的依赖
-      command: apt-get install -f -y
+      command: apt-get --no-remove -o APT::Get::allow-downgrades=false install -f -y
     - name: 尝试配置所有未完成的包
       command: dpkg --configure -a
-      ignore_errors: yes
-    - name: 清理多余包和缓存
+    - name: 清理过期缓存(不自动卸载软件包)
       apt:
-        autoremove: yes
         autoclean: yes
   when: not is_offline | bool
 
@@ -373,6 +371,7 @@
     - name: 【在线】更新缓存并批量安装
       apt:
         name: "{{ debian_online_pkgs }}"
+        fail_on_autoremove: yes
         state: present
         update_cache: yes
       when: not is_offline | bool
@@ -383,11 +382,11 @@
         set -e
         O="-o Dir::Etc::sourcelist=sources.list.d/offline-local.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0"
         apt-get $O update
-        DEBIAN_FRONTEND=noninteractive apt-get $O -y --allow-unauthenticated install {{ debian_offline_pkgs | join(' ') }}
+        DEBIAN_FRONTEND=noninteractive apt-get $O -y --no-remove -o APT::Get::allow-downgrades=false install {{ debian_offline_pkgs | join(' ') }}
       args:
         executable: /bin/bash
       register: _offline_pkgs
-      changed_when: "' 0 newly installed' not in _offline_pkgs.stdout"
+      changed_when: "' 0 newly installed' not in (_offline_pkgs.stdout | default(''))"
       when: is_offline | bool
   vars:
     # 纯在线环境安装的包清单

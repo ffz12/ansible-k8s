@@ -100,11 +100,11 @@
     set -e
     O="-o Dir::Etc::sourcelist=sources.list.d/offline-local.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0"
     apt-get $O update
-    DEBIAN_FRONTEND=noninteractive apt-get $O -y --allow-unauthenticated install {{ _lb_pkgs | join(' ') }}
+    DEBIAN_FRONTEND=noninteractive apt-get $O -y --no-remove -o APT::Get::allow-downgrades=false install {{ _lb_pkgs | join(' ') }}
   args:
     executable: /bin/bash
   register: _lb_offline_pkgs
-  changed_when: "' 0 newly installed' not in _lb_offline_pkgs.stdout"
+  changed_when: "' 0 newly installed' not in (_lb_offline_pkgs.stdout | default(''))"
   when:
     - is_offline | bool
     - ansible_distribution in ['Debian', 'Ubuntu']
@@ -123,6 +123,7 @@
     state: present
     update_cache: yes
     allow_unauthenticated: true
+    fail_on_autoremove: yes
   when:
     - not is_offline | bool
     - ansible_distribution in ['Debian', 'Ubuntu']

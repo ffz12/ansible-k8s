@@ -56,7 +56,7 @@ fi
 echo " -> 使用离线包: $TARBALL"
 
 # ---------- 4. 解压 (兼容带顶层目录 / 平铺两种打包方式) ----------
-WORK_DIR="$(mktemp -d /tmp/ansible-offline.XXXXXX)"
+WORK_DIR="$(mktemp -d /tmp/ansible-offline.XXXXXX)" || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT
 tar -xzf "$TARBALL" -C "$WORK_DIR" || { echo " ❌ 解压失败"; exit 1; }
 
@@ -72,19 +72,32 @@ if [ "$FAMILY" = "rhel" ]; then
         rpm -Uvh --force "${RPMS[@]}"
     fi
 else
-    mapfile -t DEBS < <(find "$WORK_DIR" -name '*.deb')
-    if [ "${#DEBS[@]}" -eq 0 ]; then echo " ❌ 包内没有 deb"; exit 1; fi
-    echo " -> 离线安装 ${#DEBS[@]} 个 deb ..."
+    set -e
     export DEBIAN_FRONTEND=noninteractive
-    # dpkg 不解析顺序, 跑两遍让互相依赖的包补齐
-    dpkg -i "${DEBS[@]}" >/dev/null 2>&1
-    dpkg -i "${DEBS[@]}"
+    # 只加载本次离线包的索引，不改系统源，也不复用旧的 APT 列表。
+    mapfile -t indexes < <(find "$WORK_DIR" -type f -name Packages)
+    if (( ${#indexes[@]} != 1 )) || [[ ! -s "${indexes[0]}" ]]; then
+        echo ' ❌ 离线包缺少有效的唯一 Packages 索引，请重新制作离线包。' >&2
+        exit 1
+    fi
+    repo=$(dirname "${indexes[0]}")
+    mkdir -p "$WORK_DIR/lists/partial"
+    printf 'deb [trusted=yes] file:%s ./\n' "$repo" > "$WORK_DIR/local.list"
+    apt_opts=(
+        -o "Dir::Etc::sourcelist=$WORK_DIR/local.list" -o Dir::Etc::sourceparts=-
+        -o "Dir::State::lists=$WORK_DIR/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=
+        -o APT::Get::allow-downgrades=false --no-remove
+    )
+    apt-get "${apt_opts[@]}" -o APT::Update::Error-Mode=any update
+    # 只请求 ansible；其余 deb 由 APT 按需选取，禁止降级和删除。
+    apt-get "${apt_opts[@]}" -s -y install ansible
+    apt-get "${apt_opts[@]}" -y install ansible
 fi
 
 # ---------- 6. 验证 ----------
 echo "----------------------------------------------------------"
-if command -v ansible >/dev/null 2>&1; then
-    echo " 🌟 [ 成功 ] $(ansible --version | head -n1)"
+if version=$(ansible --version); then
+    echo " 🌟 [ 成功 ] ${version%%$'\n'*}"
 else
     echo " ❌ [ 失败 ] 未检测到 ansible 命令, 请查看上面的安装报错"
     exit 1
