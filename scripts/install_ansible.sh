@@ -81,7 +81,11 @@ else
         exit 1
     fi
     repo=$(dirname "${indexes[0]}")
+    # mktemp 默认 0700；允许 _apt 穿过目录并读取索引和 deb，不开放目录写权限。
+    find "$WORK_DIR" -type d -exec chmod 0711 {} +
+    find "$repo" -type f \( -name Packages -o -name '*.deb' \) -exec chmod 0644 {} +
     mkdir -p "$WORK_DIR/lists/partial"
+    chmod 0711 "$WORK_DIR/lists"
     printf 'deb [trusted=yes] file:%s ./\n' "$repo" > "$WORK_DIR/local.list"
     apt_opts=(
         -o "Dir::Etc::sourcelist=$WORK_DIR/local.list" -o Dir::Etc::sourceparts=-

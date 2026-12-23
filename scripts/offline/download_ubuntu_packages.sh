@@ -36,6 +36,12 @@ download_ubuntu_pkg() {
     local img
     img=$(ubuntu_checked_image "$ubuntu_version" "$arch") || { RC=1; return; }
 
+    # 仅用于备齐离线仓库，不要求目标机主动升级或安装这些包。
+    local ssl_lib=libssl3
+    [[ $ubuntu_version == 24.04 ]] && ssl_lib=libssl3t64
+    local ncurses="libtinfo6 libncurses6 libncursesw6 ncurses-base ncurses-bin ncurses-term"
+    local required="$OFFLINE_PKGS $ncurses openssl $ssl_lib vim-common vim-runtime"
+
     docker run --rm ${DOCKER_DNS:+--dns "$DOCKER_DNS"} \
         --platform "linux/$arch" \
         -v "$tmp_save_dir":/tmp/download \
@@ -47,18 +53,14 @@ download_ubuntu_pkg() {
 
             cd /tmp/download
             echo ' -> 正在分析依赖并下载包...'
-            # 三个 ncurses 库严格绑定版本，不能只下载宽字符库。
-            apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $OFFLINE_PKGS libncurses6 libncursesw6 libtinfo6 > /tmp/deps
+            apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $required > /tmp/deps
             grep '^[a-z0-9]' /tmp/deps | sort -u > /tmp/packages
             test -s /tmp/packages
             apt-get download \$(cat /tmp/packages) 2>errors.txt
             apt-ftparchive packages . > Packages
-            for pkg in $OFFLINE_PKGS libncurses6 libncursesw6 libtinfo6; do
+            for pkg in $required; do
                 grep -qxF \"Package: \$pkg\" Packages || { echo 缺少软件包: \$pkg; exit 1; }
             done
-            test \"\$(dpkg-deb -f vim-tiny_*.deb Version)\" = \"\$(dpkg-deb -f vim-common_*.deb Version)\"
-            test \"\$(dpkg-deb -f libncurses6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
-            test \"\$(dpkg-deb -f libncursesw6_*.deb Version)\" = \"\$(dpkg-deb -f libtinfo6_*.deb Version)\"
         "
 
     local rc=$?
@@ -71,6 +73,24 @@ download_ubuntu_pkg() {
     fi
 
     ubuntu_manifest "$tmp_save_dir" || { RC=1; return; }
+    # 按同一源包的二进制包组核对版本，报出缺失或不一致的具体包。
+    local group
+    for group in "$ncurses" "openssl $ssl_lib" "vim vim-common vim-runtime vim-tiny"; do
+        awk -v group="$group" '
+            { version[$1]=$2 }
+            END {
+                n=split(group, names, " ")
+                for (i=1; i<=n; i++) {
+                    pkg=names[i]
+                    if (!(pkg in version)) {
+                        print "缺少软件包:", pkg; bad=1
+                    } else if (version[pkg] != version[names[1]]) {
+                        print "版本不一致:", pkg, version[pkg], "期望与", names[1], version[names[1]], "一致"; bad=1
+                    }
+                }
+                exit bad
+            }' "$tmp_save_dir/package-versions.tsv" || { RC=1; return; }
+    done
     echo " -> 容器内下载完成($deb_cnt 个 deb)，开始在宿主机打包..."
     # 用 -C 进目录打包, 比 cd + ./* 稳(避免 glob/cwd 出错只打进索引)
     tar -C "$tmp_save_dir" -czf "$BASE_OUT_DIR/$tar_name" .
